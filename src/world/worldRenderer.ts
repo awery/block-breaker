@@ -69,7 +69,9 @@ export class WorldRenderer {
   /** Chunks sent to a worker and not yet returned. */
   private readonly inFlight = new Set<number>();
   private generation = 0;
-  private flushWaiters: (() => void)[] = [];
+  private flushWaiters: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  /** What went wrong in a worker, if anything did. Its chunks never come back, so no flush can finish. */
+  private failure: Error | null = null;
 
   constructor(
     scene: THREE.Scene,
@@ -83,6 +85,7 @@ export class WorldRenderer {
         type: 'module',
       });
       worker.onmessage = (event: MessageEvent<MeshResult>) => this.applyResult(event.data);
+      worker.onerror = (event) => this.fail(event.message);
       this.workers.push(worker);
     }
   }
@@ -119,11 +122,16 @@ export class WorldRenderer {
 
   /**
    * Mesh everything that is dirty as fast as the workers can go, ignoring the
-   * per-frame limit. Resolves when the queue is empty. Used while loading.
+   * per-frame limit. Resolves when the queue is empty, and rejects if a worker
+   * has failed. Used while loading.
    */
   flush(): Promise<void> {
-    return new Promise((resolve) => {
-      this.flushWaiters.push(resolve);
+    return new Promise((resolve, reject) => {
+      if (this.failure) {
+        reject(this.failure);
+        return;
+      }
+      this.flushWaiters.push({ resolve, reject });
       this.pumpFlush();
     });
   }
@@ -146,8 +154,16 @@ export class WorldRenderer {
     if (this.pendingCount === 0) {
       const waiters = this.flushWaiters;
       this.flushWaiters = [];
-      for (const resolve of waiters) resolve();
+      for (const { resolve } of waiters) resolve();
     }
+  }
+
+  /** A worker has stopped with an error, or its script did not load; then there is no message. */
+  private fail(message: string | undefined): void {
+    this.failure = new Error(`Mesh worker failed: ${message || 'its script did not load'}`);
+    const waiters = this.flushWaiters;
+    this.flushWaiters = [];
+    for (const { reject } of waiters) reject(this.failure);
   }
 
   private dispatch(budget: number): void {

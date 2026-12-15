@@ -7,7 +7,8 @@ Built with TypeScript, Vite, Three.js and Rapier. The design is in [PLAN.md](PLA
 
 ## Play
 
-You need [Node.js](https://nodejs.org) 22.12 or newer (20.19 also works).
+You need [Node.js](https://nodejs.org) 22.13 or newer. Version 20.19 is enough to play and build,
+but not for the tests.
 
 ```sh
 npm install
@@ -28,9 +29,9 @@ Z Q S D, and the game shows the names for your own layout.
 | Key                 | Action                                          |
 | ------------------- | ----------------------------------------------- |
 | W A S D             | Drive and turn                                  |
-| Space               | Boost: ram through walls at speed               |
+| Shift               | Boost: ram through walls at speed               |
 | Mouse               | Aim                                             |
-| Left click or Enter | Fire (hold to keep firing)                      |
+| Left click or Space | Fire (hold to keep firing)                      |
 | Right click         | Hold to zoom the aim                            |
 | 1 2 3 4 5           | Cannon, machine gun, mortar, rockets, mega bomb |
 | Mouse wheel         | Camera nearer or further                        |

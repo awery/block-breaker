@@ -19,6 +19,7 @@ import { BEST_KEY, Score } from './score';
 import {
   applySettings,
   browserStore,
+  defaultSettings,
   loadSettings,
   lowerQuality,
   QualityProbe,
@@ -52,6 +53,10 @@ if (urlParams.has('debug')) config.world.testScene = true;
 /** What the world's seed was typed as, for showing in the menus. */
 let seedText = urlSeed?.trim() || String(config.world.seed);
 
+// Made before the saved settings go into the config, so it can reset to the values the game ships with.
+const debug = new DebugPanel();
+const shippedSettings = defaultSettings();
+
 // Volume, mouse speed, graphics quality and aim mode, as left on the last visit.
 const store = browserStore();
 const settings = loadSettings(store);
@@ -59,12 +64,29 @@ applySettings(settings);
 /** ?debug also opens the debug tools and goes straight into the game, without saving that as a setting. */
 const debugFromUrl = urlParams.has('debug');
 
-const gameScene = new GameScene(canvas);
+const hud = new Hud();
+setDebugVisible(settings.debug || debugFromUrl);
+const gameScene = openScene(canvas);
 const input = new Input(window);
 const pointer = new Pointer(canvas);
-const hud = new Hud();
-const debug = new DebugPanel();
 const score = new Score(readBest());
+
+/** Say on the loading screen why the game cannot go on, and stop what was being done. */
+function failLoading(message: string, error: unknown): never {
+  hud.setLoading(message);
+  throw error;
+}
+
+function openScene(target: HTMLCanvasElement): GameScene {
+  try {
+    return new GameScene(target);
+  } catch (error) {
+    return failLoading(
+      'This game needs WebGL 2, which this browser could not start. Check that hardware acceleration is switched on, or try another browser.',
+      error,
+    );
+  }
+}
 
 function readBest(): number {
   try {
@@ -90,7 +112,6 @@ function setDebugVisible(visible: boolean): void {
   debug.setVisible(visible);
   document.body.classList.toggle('debug-on', visible);
 }
-setDebugVisible(settings.debug || debugFromUrl);
 window.addEventListener('resize', () => gameScene.resize());
 
 /** Resolves once the browser has had a chance to paint, so a loading message is visible. */
@@ -120,7 +141,11 @@ const worldRenderer = new WorldRenderer(gameScene.scene, generated.world);
 /** Mesh the whole world before showing it, and time how long that takes. */
 async function meshWorld(): Promise<void> {
   const start = performance.now();
-  await worldRenderer.flush();
+  try {
+    await worldRenderer.flush();
+  } catch (error) {
+    failLoading('Part of the game did not load. Check your connection and reload the page.', error);
+  }
   worldRenderer.warmUp(() => gameScene.render());
   meshMs = performance.now() - start;
   hud.setLoading(null);
@@ -128,6 +153,11 @@ async function meshWorld(): Promise<void> {
 
 /** Throw the world away and build a new one from the current config. */
 async function regenerate(): Promise<void> {
+  // The debug panel changes the seed itself, not the text it was typed as.
+  if (seedFromText(seedText) !== config.world.seed) {
+    useSeed(String(config.world.seed));
+    menu.setSeed(seedText);
+  }
   hud.setLoading('Building world…');
   await nextPaint();
   generated = generate();
@@ -137,7 +167,7 @@ async function regenerate(): Promise<void> {
   pendingCollapses.length = 0;
   blasts.clear();
   physics.clearBlocks();
-  weapons.shells.length = 0;
+  weapons.reset();
   saveBest();
   score.reset();
   hud.clearToasts();
@@ -148,7 +178,9 @@ async function regenerate(): Promise<void> {
 
 // --- Tank and cameras --------------------------------------------------------
 
-const physics = await physicsLoading;
+const physics = await physicsLoading.catch((error: unknown) =>
+  failLoading('The physics engine did not load. Check your connection and reload the page.', error),
+);
 const particles = new Particles(gameScene.scene);
 const glowParticles = new Particles(gameScene.scene, config.fx.maxGlowParticles, true);
 const blasts = new Blasts(gameScene.scene, particles, glowParticles);
@@ -426,24 +458,22 @@ function onRam(): void {
 const shellFrom = new THREE.Vector3();
 const shellPath = new THREE.Vector3();
 
-/** Shells fly through the block world; this stops the ones that meet a falling piece on the way. */
-function hitWreckage(): void {
-  if (wreckage.count === 0) return;
-  const { shells } = weapons;
-  for (let i = shells.length - 1; i >= 0; i--) {
-    const shell = shells[i];
-    shellFrom.set(shell.previousX, shell.previousY, shell.previousZ);
-    shellPath.set(shell.x, shell.y, shell.z).sub(shellFrom);
-    const length = shellPath.length();
-    if (length === 0) continue;
-    const distance = physics.castPieces(shellFrom, shellPath.divideScalar(length), length);
-    if (distance === null) continue;
-    shell.x = shellFrom.x + shellPath.x * distance;
-    shell.y = shellFrom.y + shellPath.y * distance;
-    shell.z = shellFrom.z + shellPath.z * distance;
-    onShellImpact(shell);
-    shells.splice(i, 1);
-  }
+/**
+ * Shells fly through the block world; this stops one that met a falling piece on
+ * its way this step, before whatever block it reached. Returns whether it did.
+ */
+function meetsWreckage(shell: FlyingShell): boolean {
+  if (wreckage.count === 0) return false;
+  shellFrom.set(shell.previousX, shell.previousY, shell.previousZ);
+  shellPath.set(shell.x, shell.y, shell.z).sub(shellFrom);
+  const length = shellPath.length();
+  if (length === 0) return false;
+  const distance = physics.castPieces(shellFrom, shellPath.divideScalar(length), length);
+  if (distance === null) return false;
+  shell.x = shellFrom.x + shellPath.x * distance;
+  shell.y = shellFrom.y + shellPath.y * distance;
+  shell.z = shellFrom.z + shellPath.z * distance;
+  return true;
 }
 
 /**
@@ -673,6 +703,20 @@ async function playSeed(text: string, always: boolean): Promise<void> {
   play();
 }
 
+/** `settings.debug` as last acted on. The tools can be open without it, through ?debug. */
+let debugSetting = settings.debug;
+
+/** Open or close the debug tools because the player asked for it, and remember that. */
+function chooseDebug(on: boolean): void {
+  settings.debug = debugSetting = on;
+  saveSettings(store, settings);
+  setDebugVisible(on);
+  // The free camera is one of the debug tools.
+  if (!on && flying) setFlying(false);
+  menu.refresh();
+  showHint();
+}
+
 /** Save the settings and put them into effect, after a menu changed one. */
 function settingsChanged(): void {
   saveSettings(store, settings);
@@ -680,10 +724,10 @@ function settingsChanged(): void {
   gameScene.applyConfig();
   debug.refresh();
   syncAimMode();
-  if (settings.debug !== debug.isVisible) setDebugVisible(settings.debug);
+  if (settings.debug !== debugSetting) chooseDebug(settings.debug);
 }
 
-const menu = new Menu(settings, {
+const menu = new Menu(settings, shippedSettings, {
   play: (seed) => void playSeed(seed, false),
   resume: play,
   newWorld: (seed) => void playSeed(seed, true),
@@ -692,15 +736,7 @@ const menu = new Menu(settings, {
   controls: controlList,
 });
 
-input.onPress('toggleDebug', () => {
-  settings.debug = !debug.isVisible;
-  saveSettings(store, settings);
-  setDebugVisible(settings.debug);
-  // The free camera is one of the debug tools.
-  if (!settings.debug && flying) setFlying(false);
-  menu.refresh();
-  showHint();
-});
+input.onPress('toggleDebug', () => chooseDebug(!debug.isVisible));
 input.onPress('pause', pause);
 // Leaving the tab pauses, so nothing happens while the player is not looking.
 document.addEventListener('visibilitychange', () => {
@@ -791,6 +827,13 @@ debug.onFinishChange((change) => {
   // The tank's size and colours are baked into its model and its collision box.
   if (change.object === config.tank) tank.rebuildModel();
   if (change.object === config.tank || change.object === config.debris) physics.rebuildTank();
+});
+debug.addAction('Reset to defaults', () => {
+  // Everything as the game ships, with the player's own settings on top, as on opening the page.
+  const own = { ...settings };
+  debug.reset();
+  Object.assign(settings, own);
+  settingsChanged();
 });
 debug.addAction('Regenerate world', () => void regenerate());
 debug.addAction('Reset best count', () => {
@@ -916,8 +959,7 @@ function update(stepSeconds: number): void {
   // Holding the button or key keeps firing as fast as the gun reloads.
   if (!flying && (input.isDown('fire') || pointer.isButtonDown(0))) fire();
   continueBurst(stepSeconds);
-  weapons.update(generated.world, stepSeconds, onShellImpact);
-  hitWreckage();
+  weapons.update(generated.world, stepSeconds, onShellImpact, meetsWreckage);
   for (const shell of weapons.shells) {
     for (let puffs = weaponConfig(shell.weapon).trail; puffs >= 1; puffs--) {
       blasts.trail(shell.x, shell.y, shell.z);
@@ -1016,7 +1058,6 @@ function probeQuality(frameSeconds: number): void {
   }
   settings.quality = lower;
   qualityLowered = true;
-  saveSettings(store, settings);
   applySettings(settings);
   gameScene.applyConfig();
   debug.refresh();

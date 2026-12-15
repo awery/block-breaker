@@ -165,14 +165,28 @@ export class Weapons {
     });
   }
 
+  /** Forget the shells in the air and any burst under way, and have every weapon loaded: for a new world. */
+  reset(): void {
+    this.shells.length = 0;
+    this.burstLeft = 0;
+    this.reloadLeft.fill(0);
+  }
+
   /**
    * One fixed step: reload, and move every shell. `onImpact` is called for each
-   * shell that hits a block, with the shell stopped at the point of impact.
+   * shell that hits something, with the shell stopped at the point of impact and
+   * the block it hit, if it was one.
+   *
+   * `meetsLoose` looks for things that are not blocks of the world on the way
+   * from a shell's previous place to where it now is. If there is one it moves
+   * the shell back to it and returns true. A shell that hit a block this step
+   * stands at that block, so whichever was nearer is what it hits.
    */
   update(
     world: Blocks,
     stepSeconds: number,
-    onImpact: (shell: FlyingShell, hit: VoxelHit) => void,
+    onImpact: (shell: FlyingShell, hit?: VoxelHit) => void,
+    meetsLoose: (shell: FlyingShell) => boolean = () => false,
   ): void {
     for (let i = 0; i < WEAPON_COUNT; i++) {
       this.reloadLeft[i] = Math.max(0, this.reloadLeft[i] - stepSeconds);
@@ -186,14 +200,16 @@ export class Weapons {
       shell.previousZ = shell.z;
       shell.age += stepSeconds;
       const hit = stepShell(world, shell, shellGravity, stepSeconds);
-      if (hit) onImpact(shell, hit);
+      const loose = meetsLoose(shell);
+      if (loose) onImpact(shell);
+      else if (hit) onImpact(shell, hit);
       const gone =
         shell.age > maxFlightTime ||
         shell.x < -WORLD_MARGIN ||
         shell.z < -WORLD_MARGIN ||
         shell.x > world.sizeX + WORLD_MARGIN ||
         shell.z > world.sizeZ + WORLD_MARGIN;
-      if (hit || gone) shells.splice(i, 1);
+      if (loose || hit || gone) shells.splice(i, 1);
     }
   }
 }

@@ -103,6 +103,8 @@ export class Menu {
 
   constructor(
     private readonly settings: Settings,
+    /** The settings as the game ships, which the mouse speed is shown as a multiple of. */
+    private readonly defaults: Readonly<Settings>,
     private readonly actions: MenuActions,
   ) {
     this.playButton = button('Play', () => this.actions.play(this.startSeed.value), 'primary');
@@ -140,13 +142,19 @@ export class Menu {
     return this.screen;
   }
 
-  showStart(seed: string): void {
+  /** Show the seed of the world there now is, in place of whatever was typed. */
+  setSeed(seed: string): void {
     this.startSeed.value = seed;
+    this.pauseSeed.value = seed;
+  }
+
+  showStart(seed: string): void {
+    this.setSeed(seed);
     this.show('start');
   }
 
   showPause(seed: string, destroyed: number, best: number): void {
-    this.pauseSeed.value = seed;
+    this.setSeed(seed);
     const count = (blocks: number) => blocks.toLocaleString('en');
     this.pauseScore.textContent = `${count(destroyed)} blocks destroyed · best ${count(best)}`;
     this.show('pause');
@@ -167,7 +175,7 @@ export class Menu {
     this.volume.value = String(Math.round(settings.volume * 100));
     this.volumeValue.textContent = `${Math.round(settings.volume * 100)}%`;
     this.sensitivity.value = String(settings.sensitivity);
-    this.sensitivityValue.textContent = `×${(settings.sensitivity / this.defaultSensitivity).toFixed(1)}`;
+    this.sensitivityValue.textContent = `×${(settings.sensitivity / this.defaults.sensitivity).toFixed(1)}`;
     this.debug.checked = settings.debug;
     this.controlsList.replaceChildren(
       ...this.actions
@@ -175,8 +183,6 @@ export class Menu {
         .flatMap(([keys, action]) => [element('dt', '', keys), element('dd', '', action)]),
     );
   }
-
-  private readonly defaultSensitivity = config.chaseCamera.sensitivity;
 
   private show(screen: Screen): void {
     this.screen = screen;
@@ -365,8 +371,14 @@ export class Menu {
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (!this.screen || event.ctrlKey || event.metaKey || event.altKey) return;
     const typing = event.target instanceof HTMLInputElement && event.target.type === 'text';
-    // The key that pauses also resumes, unless it is being typed into the seed.
-    const back = event.code === 'Escape' || (event.code === 'KeyP' && !typing && !event.repeat);
+    if (event.repeat && !typing && (event.code === 'Space' || event.code === 'Enter')) {
+      // Still held from the game, where Space fires: that must not press a button here.
+      event.preventDefault();
+      return;
+    }
+    // The key that pauses also resumes, unless it is being typed into the seed. It has to be
+    // pressed again for that: held down, it repeats, and would close the menu it just opened.
+    const back = !event.repeat && (event.code === 'Escape' || (event.code === 'KeyP' && !typing));
     if (back) {
       // Not on to the game, which would take it as the key to pause.
       event.stopPropagation();

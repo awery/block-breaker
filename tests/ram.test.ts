@@ -124,6 +124,24 @@ describe('ramming', () => {
     expect(ramBlocks(world, state, STEP)).toHaveLength(0);
   });
 
+  it('breaks what rising ground lifts the hull up against', () => {
+    const world = new World(3, 2, 3);
+    for (let z = 0; z < world.sizeZ; z++) {
+      for (let x = 0; x < world.sizeX; x++) {
+        // A one-block step up at z = 50, under a brick beam that only clears the lower ground.
+        world.fillColumn(x, z, 0, z < 50 ? GROUND : GROUND + 1, Block.Dirt);
+        if (z >= 49 && z <= 52) world.setBlock(x, GROUND + 2, z, Block.Brick);
+      }
+    }
+    const state = createTankState();
+    placeTank(state, world, 48, 30, 0);
+    state.speed = config.tank.topSpeed;
+    const { broken, z } = driveAt(world, state, true, 2);
+    expect(broken).toBeGreaterThan(0);
+    expect(z).toBeGreaterThan(55);
+    expect(world.getBlock(48, GROUND + 2, 52)).toBe(Block.Air);
+  });
+
   it('rams backwards as well', () => {
     const world = worldWithWall(Block.Glass);
     const state = tankAt(world, 0);

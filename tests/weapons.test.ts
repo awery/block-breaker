@@ -331,7 +331,7 @@ describe('cannon', () => {
     const impacts: { z: number; block: number; shellZ: number }[] = [];
     for (let i = 0; i < 120; i++) {
       weapons.update(world, STEP, (shell, hit) =>
-        impacts.push({ z: hit.z, block: hit.block, shellZ: shell.z }),
+        impacts.push({ z: hit?.z ?? NaN, block: hit?.block ?? NaN, shellZ: shell.z }),
       );
     }
     expect(impacts).toHaveLength(1);
@@ -339,6 +339,47 @@ describe('cannon', () => {
     expect(impacts[0].block).toBe(Block.Concrete);
     expect(impacts[0].shellZ).toBeCloseTo(45);
     expect(weapons.shells).toHaveLength(0);
+  });
+
+  it('goes off at something loose in front of the block it would have reached', () => {
+    const world = flatWorld((w) => {
+      for (let y = GROUND; y < GROUND + 10; y++) {
+        for (let x = 90; x < 102; x++) w.setBlock(x, y, 45, Block.Concrete);
+      }
+    });
+    const weapons = new Weapons();
+    fireAlongZ(weapons);
+    // Less than one step's flight in front of the wall, so both are met in the same step.
+    const looseZ = 44.8;
+    const impacts: { z: number; hit: boolean }[] = [];
+    for (let i = 0; i < 120; i++) {
+      weapons.update(
+        world,
+        STEP,
+        (shell, hit) => impacts.push({ z: shell.z, hit: hit !== undefined }),
+        (shell) => {
+          if (shell.previousZ > looseZ || shell.z < looseZ) return false;
+          shell.z = looseZ;
+          return true;
+        },
+      );
+    }
+    expect(impacts).toEqual([{ z: looseZ, hit: false }]);
+    expect(weapons.shells).toHaveLength(0);
+  });
+
+  it('starts afresh in a new world: no shells, no burst, everything loaded', () => {
+    const weapons = new Weapons();
+    weapons.select(weaponKeys.indexOf('rockets'));
+    fireAlongZ(weapons);
+    expect(weapons.shells).toHaveLength(1);
+    expect(weapons.readiness).toBeLessThan(1);
+    weapons.reset();
+    expect(weapons.shells).toHaveLength(0);
+    expect(weapons.readiness).toBe(1);
+    for (let i = 0; i < 120; i++) expect(weapons.burstShots(STEP)).toBe(0);
+    // The weapon in hand stays.
+    expect(weapons.selected).toBe(weaponKeys.indexOf('rockets'));
   });
 
   it('drops under gravity and lands on the ground', () => {

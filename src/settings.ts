@@ -7,7 +7,10 @@ export interface Settings {
   /** Mouse-look speed, in radians per pixel. */
   sensitivity: number;
   quality: Quality;
-  /** Whether the player picked the quality; if not, the game may lower it on a slow machine. */
+  /**
+   * Whether the player picked the quality. If not, the game may lower it on a slow
+   * machine, for that visit only: the next one starts from the default again.
+   */
   qualityChosen: boolean;
   keyboardAim: boolean;
   /** Whether the debug panel and readout are showing. */
@@ -73,8 +76,11 @@ export function loadSettings(store: Store | null): Settings {
   if (typeof saved.sensitivity === 'number' && Number.isFinite(saved.sensitivity)) {
     settings.sensitivity = clamp(saved.sensitivity, minSensitivity, maxSensitivity);
   }
-  if (qualityLevels.includes(saved.quality as Quality)) settings.quality = saved.quality as Quality;
-  if (typeof saved.qualityChosen === 'boolean') settings.qualityChosen = saved.qualityChosen;
+  // A quality the game lowered by itself is not kept: the machine may only have been busy that day.
+  if (saved.qualityChosen === true && qualityLevels.includes(saved.quality as Quality)) {
+    settings.quality = saved.quality as Quality;
+    settings.qualityChosen = true;
+  }
   if (typeof saved.keyboardAim === 'boolean') settings.keyboardAim = saved.keyboardAim;
   if (typeof saved.debug === 'boolean') settings.debug = saved.debug;
   return settings;

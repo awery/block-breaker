@@ -71,6 +71,14 @@ describe('settings', () => {
     expect(odd.debug).toBe(false);
   });
 
+  it('start from the default quality again if the game had lowered it by itself', () => {
+    const store = memoryStore();
+    saveSettings(store, { ...defaultSettings(), volume: 0.2, quality: 'low' });
+    expect(loadSettings(store)).toEqual({ ...defaultSettings(), volume: 0.2 });
+    saveSettings(store, { ...defaultSettings(), quality: 'low', qualityChosen: true });
+    expect(loadSettings(store).quality).toBe('low');
+  });
+
   it('take the aim mode from the older save, unless a newer one says otherwise', () => {
     const old = memoryStore({ 'block-breaker-tank.keyboardAim': 'true' });
     expect(loadSettings(old).keyboardAim).toBe(true);

@@ -5,6 +5,8 @@ import type { World } from '../world/world';
 const EPSILON = 1e-4;
 /** A sideways slide along an obstacle must be at least this share of the intended move. */
 const MIN_SLIDE_FRACTION = 0.02;
+/** A stuck tank may not drive towards what it is stuck in if that is more than this far ahead of its middle, in blocks. */
+const STUCK_SLACK = 0.5;
 const DEG = Math.PI / 180;
 
 export interface TankControls {
@@ -15,12 +17,19 @@ export interface TankControls {
   boost: boolean;
 }
 
+/** How the hull lies: the height of the middle of its underside, and its tilt as in `TankState`. */
+export interface HullPlane {
+  y: number;
+  slopeX: number;
+  slopeZ: number;
+}
+
 /**
  * Everything that changes as the tank drives. Position is the middle of the
  * tank's underside. The tank faces along (sin yaw, 0, cos yaw), so yaw 0 looks
  * down +Z and its left side is +X.
  */
-export interface TankState {
+export interface TankState extends HullPlane {
   x: number;
   y: number;
   z: number;
@@ -97,11 +106,59 @@ function groundBelow(world: World, x: number, z: number, startY: number): number
   return y + 1;
 }
 
+/** What the hull overlaps in some pose. */
+interface Overlap {
+  /** Solid blocks in the hull's way, counted once for each ground probe they are above; 0 if it is clear. */
+  count: number;
+  /** How far ahead of the middle of the hull they are on average, in blocks; negative is behind. */
+  ahead: number;
+}
+
+/**
+ * Find what the tank's body overlaps in a pose. Under each probe, ground up to
+ * `maxStep` above the underside is a ledge the tank can climb; anything solid
+ * between there and the top of the tank is in its way. The edge of the world
+ * counts as a wall.
+ */
+function findOverlap(
+  world: World,
+  x: number,
+  z: number,
+  yaw: number,
+  plane: Readonly<HullPlane>,
+): Overlap {
+  const { height, maxStep } = config.tank;
+  const { halfWidth, halfLength, countX, countZ } = probeGrid();
+  const sin = Math.sin(yaw);
+  const cos = Math.cos(yaw);
+  let count = 0;
+  let sumZ = 0;
+  for (let iz = 0; iz < countZ; iz++) {
+    const localZ = -halfLength + (2 * halfLength * iz) / (countZ - 1);
+    for (let ix = 0; ix < countX; ix++) {
+      const localX = -halfWidth + (2 * halfWidth * ix) / (countX - 1);
+      const blockX = Math.floor(x + localX * cos + localZ * sin);
+      const blockZ = Math.floor(z - localX * sin + localZ * cos);
+      if (blockX < 0 || blockX >= world.sizeX || blockZ < 0 || blockZ >= world.sizeZ) {
+        count++;
+        sumZ += localZ;
+        continue;
+      }
+      const underside = plane.y + plane.slopeX * localX + plane.slopeZ * localZ;
+      const top = Math.floor(underside + height - EPSILON);
+      for (let blockY = Math.floor(underside + maxStep + EPSILON); blockY <= top; blockY++) {
+        if (!isSolid(world.getBlock(blockX, blockY, blockZ))) continue;
+        count++;
+        sumZ += localZ;
+      }
+    }
+  }
+  return { count, ahead: count > 0 ? sumZ / count : 0 };
+}
+
 /**
  * Would the tank's body overlap anything solid in this pose? The underside is the
- * plane given by `y` and the two slopes. Under each probe, ground up to `maxStep`
- * above that plane is a ledge the tank can climb; anything solid between there
- * and the top of the tank is an obstacle. The edge of the world counts as a wall.
+ * plane given by `y` and the two slopes.
  */
 export function isBlocked(
   world: World,
@@ -112,29 +169,11 @@ export function isBlocked(
   slopeX: number,
   slopeZ: number,
 ): boolean {
-  const { height, maxStep } = config.tank;
-  const { halfWidth, halfLength, countX, countZ } = probeGrid();
-  const sin = Math.sin(yaw);
-  const cos = Math.cos(yaw);
-  for (let iz = 0; iz < countZ; iz++) {
-    const localZ = -halfLength + (2 * halfLength * iz) / (countZ - 1);
-    for (let ix = 0; ix < countX; ix++) {
-      const localX = -halfWidth + (2 * halfWidth * ix) / (countX - 1);
-      const blockX = Math.floor(x + localX * cos + localZ * sin);
-      const blockZ = Math.floor(z - localX * sin + localZ * cos);
-      if (blockX < 0 || blockX >= world.sizeX || blockZ < 0 || blockZ >= world.sizeZ) return true;
-      const underside = y + slopeX * localX + slopeZ * localZ;
-      const top = Math.floor(underside + height - EPSILON);
-      for (let blockY = Math.floor(underside + maxStep + EPSILON); blockY <= top; blockY++) {
-        if (isSolid(world.getBlock(blockX, blockY, blockZ))) return true;
-      }
-    }
-  }
-  return false;
+  return findOverlap(world, x, z, yaw, { y, slopeX, slopeZ }).count > 0;
 }
 
 /**
- * Work out how the tank rests on the ground where it is: the pose a rigid hull
+ * Work out how the tank would rest on the ground at a place: the pose a rigid hull
  * settles into under its own weight. Starting level on the highest ground under
  * it, the hull tips towards its centre about whatever it is resting on until more
  * ground stops it, and repeats until there is ground in contact on all sides of
@@ -143,13 +182,21 @@ export function isBlocked(
  * Where the ground falls away more steeply than `maxTilt` the hull stops tipping
  * there, hanging on the edge; as it drives on it slides off and then falls.
  *
- * Writes `slopeX`/`slopeZ` and returns the height of the middle of the underside.
+ * `from` is how the hull lies before that, which says what it can climb onto and
+ * what is overhead. The answer goes into `rest`, which may be the same object.
  */
-function settle(world: World, state: TankState): number {
+export function settle(
+  world: World,
+  x: number,
+  z: number,
+  yaw: number,
+  from: Readonly<HullPlane>,
+  rest: HullPlane,
+): void {
   const { maxStep, maxTilt } = config.tank;
   const { halfWidth, halfLength, countX, countZ } = probeGrid();
-  const sin = Math.sin(state.yaw);
-  const cos = Math.cos(state.yaw);
+  const sin = Math.sin(yaw);
+  const cos = Math.cos(yaw);
 
   const count = countX * countZ;
   if (probeGround.length < count) {
@@ -167,9 +214,9 @@ function settle(world: World, state: TankState): number {
     const localZ = -halfLength + (2 * halfLength * iz) / (countZ - 1);
     for (let ix = 0; ix < countX; ix++, i++) {
       const localX = -halfWidth + (2 * halfWidth * ix) / (countX - 1);
-      const blockX = Math.floor(state.x + localX * cos + localZ * sin);
-      const blockZ = Math.floor(state.z - localX * sin + localZ * cos);
-      const underside = state.y + state.slopeX * localX + state.slopeZ * localZ;
+      const blockX = Math.floor(x + localX * cos + localZ * sin);
+      const blockZ = Math.floor(z - localX * sin + localZ * cos);
+      const underside = from.y + from.slopeX * localX + from.slopeZ * localZ;
       const reachable = Math.floor(underside + maxStep + EPSILON) - 1;
       probeGround[i] = groundBelow(world, blockX, blockZ, reachable);
       probeX[i] = localX;
@@ -216,9 +263,9 @@ function settle(world: World, state: TankState): number {
     if (hanging) break;
   }
 
-  state.slopeX = slopeX;
-  state.slopeZ = slopeZ;
-  return highest + height;
+  rest.y = highest + height;
+  rest.slopeX = slopeX;
+  rest.slopeZ = slopeZ;
 }
 
 /**
@@ -281,6 +328,7 @@ let probeZ = new Float64Array(0);
 let contact = new Int32Array(0);
 let pivotX = 0;
 let pivotZ = 0;
+const rest: HullPlane = { y: 0, slopeX: 0, slopeZ: 0 };
 
 /** Directions to try shuffling in when a turn is blocked, in the tank's frame: back, forward, left, right. */
 const NUDGES: readonly (readonly [x: number, z: number])[] = [
@@ -327,10 +375,29 @@ export function stepTank(
   const dt = stepSeconds;
   state.impact = 0;
 
-  // If something has ended up overlapping the tank, let it drive out instead of freezing it.
-  const blocked = (x: number, z: number, yaw: number): boolean =>
-    isBlocked(world, x, z, yaw, state.y, state.slopeX, state.slopeZ);
-  const stuck = blocked(state.x, state.z, state.yaw);
+  const fallSpeed = state.verticalSpeed - t.gravity * dt;
+  /** Where the hull is after this step if the ground holds it at `ground`: there if that is within a step of it, else falling. */
+  const heightOver = (ground: number): number =>
+    ground >= state.y - t.maxStep - EPSILON ? ground : Math.max(ground, state.y + fallSpeed * dt);
+
+  // Normally the hull overlaps nothing, and nothing the tank does may change that. If blocks
+  // have turned up inside it all the same, it can drive out again but not on through them.
+  const inside = findOverlap(world, state.x, state.z, state.yaw, state).count;
+  const stuck = inside > 0;
+  /** May the hull lie like this? Not if that puts it, or more of it, inside something. */
+  const fits = (x: number, z: number, yaw: number, plane: Readonly<HullPlane>): boolean => {
+    const overlap = findOverlap(world, x, z, yaw, plane).count;
+    // What the hull is stuck in is not a ledge that it can be lifted up on.
+    const lifted = plane.y > state.y + EPSILON;
+    return stuck && lifted ? overlap < inside : overlap <= inside;
+  };
+  const blocked = (x: number, z: number, yaw: number): boolean => {
+    if (!fits(x, z, yaw, state)) return true;
+    // Rising ground lifts the hull, which can push it up into something overhead.
+    settle(world, x, z, yaw, state, rest);
+    rest.y = heightOver(rest.y);
+    return !fits(x, z, yaw, rest);
+  };
 
   // --- Throttle ---
   if (state.grounded) {
@@ -355,7 +422,7 @@ export function stepTank(
   state.yawRate = moveToward(state.yawRate, targetYawRate, t.turnAcceleration * DEG * dt);
   if (state.yawRate !== 0) {
     const yaw = state.yaw + state.yawRate * dt;
-    if (stuck || !blocked(state.x, state.z, yaw)) state.yaw = yaw;
+    if (!blocked(state.x, state.z, yaw)) state.yaw = yaw;
     else if (!pivotWithNudge(state, yaw, blocked)) state.yawRate = 0;
   }
 
@@ -363,7 +430,12 @@ export function stepTank(
   const dx = Math.sin(state.yaw) * state.speed * dt;
   const dz = Math.cos(state.yaw) * state.speed * dt;
   if (dx !== 0 || dz !== 0) {
-    if (stuck || !blocked(state.x + dx, state.z + dz, state.yaw)) {
+    // A stuck tank is only kept from going further in, so there is always a way it can go.
+    const clear = stuck
+      ? findOverlap(world, state.x, state.z, state.yaw, state).ahead * Math.sign(state.speed) <=
+        STUCK_SLACK
+      : !blocked(state.x + dx, state.z + dz, state.yaw);
+    if (clear) {
       state.x += dx;
       state.z += dz;
     } else {
@@ -386,22 +458,25 @@ export function stepTank(
   }
 
   // --- Height ---
-  const ground = settle(world, state);
-  if (ground >= state.y - t.maxStep - EPSILON) {
-    // On the ground, or within a step of it: follow it.
-    state.y = ground;
-    state.verticalSpeed = 0;
-    state.grounded = true;
-  } else {
-    state.verticalSpeed -= t.gravity * dt;
-    state.y += state.verticalSpeed * dt;
-    state.grounded = false;
-    if (state.y <= ground) {
-      state.y = ground;
-      state.verticalSpeed = 0;
-      state.grounded = true;
+  settle(world, state.x, state.z, state.yaw, state, rest);
+  const ground = rest.y;
+  rest.y = heightOver(ground);
+  let falling = rest.y > ground;
+  if (!fits(state.x, state.z, state.yaw, rest)) {
+    // The ground has gone from under part of the hull, but something overhead keeps it
+    // from tipping over: it drops as it lies, or if it cannot do that either it is wedged.
+    rest.slopeX = state.slopeX;
+    rest.slopeZ = state.slopeZ;
+    if (!falling || !fits(state.x, state.z, state.yaw, rest)) {
+      rest.y = state.y;
+      falling = false;
     }
   }
+  state.grounded = !falling;
+  state.verticalSpeed = falling ? fallSpeed : 0;
+  state.y = rest.y;
+  state.slopeX = rest.slopeX;
+  state.slopeZ = rest.slopeZ;
 
   // --- Smoothed pose for drawing ---
   const heightBlend = 1 - Math.exp(-t.heightSmoothing * dt);
@@ -445,7 +520,7 @@ export function placeTank(state: TankState, world: World, x: number, z: number, 
     }
   }
   state.y = highest;
-  state.y = settle(world, state);
+  settle(world, x, z, yaw, state, state);
   state.displayY = state.y;
   state.displaySlopeX = state.slopeX;
   state.displaySlopeZ = state.slopeZ;

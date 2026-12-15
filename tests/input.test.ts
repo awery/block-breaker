@@ -115,6 +115,17 @@ describe('Input', () => {
     expect(debug).toHaveBeenCalledTimes(1);
   });
 
+  it('fires with Space and boosts with Shift', () => {
+    const { input, press } = setup();
+    press({ code: 'Enter' });
+    expect(input.isDown('fire')).toBe(false);
+    press({ code: 'Space' });
+    expect(input.isDown('fire')).toBe(true);
+    expect(input.isDown('boost')).toBe(false);
+    press({ code: 'ShiftLeft' });
+    expect(input.isDown('boost')).toBe(true);
+  });
+
   it('releases everything when the window loses focus', () => {
     const { target, input, press } = setup();
     press({ code: 'KeyW' });
@@ -134,8 +145,9 @@ describe('Input', () => {
     input.setEnabled(false);
     // What was held when the menu opened is let go.
     expect(input.isDown('forward')).toBe(false);
-    // Enter must reach the menu's buttons, so its default is left alone.
+    // Enter and Space must reach the menu's buttons, so their default is left alone.
     expect(press({ code: 'Enter' }).defaultPrevented).toBe(false);
+    expect(press({ code: 'Space' }).defaultPrevented).toBe(false);
     press({ code: 'KeyW' });
     press({ code: 'Escape' });
     expect(fire).not.toHaveBeenCalled();
@@ -145,7 +157,7 @@ describe('Input', () => {
     expect(debug).toHaveBeenCalledTimes(1);
 
     input.setEnabled(true);
-    press({ code: 'Enter' });
+    press({ code: 'Space' });
     press({ code: 'KeyP' });
     expect(fire).toHaveBeenCalledTimes(1);
     expect(pause).toHaveBeenCalledTimes(1);

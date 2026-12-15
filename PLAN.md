@@ -150,10 +150,10 @@ Seven phases, each ending in something playable. Phases 0–3 make the minimum f
 | W / S | Forward / reverse |
 | A / D | Rotate hull |
 | Mouse move | Aim turret and barrel |
-| Left click | Fire |
+| Left click or Space | Fire |
 | Right click (hold) | Zoom aim |
 | 1–5 or scroll | Switch weapon |
-| Space | Handbrake / boost (pick one in Phase 2 playtest) |
+| Shift | Boost |
 | T | Slow motion |
 | R | Respawn tank on a safe spot |
 | Esc | Pause menu |

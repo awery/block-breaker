@@ -1,3 +1,22 @@
+/** How far one notch of a mouse wheel scrolls in each of the units a browser may report: pixels, lines, pages. */
+const NOTCH = [100, 3, 1] as const;
+/** Most notches a single wheel event counts for, so a wild reading cannot throw the camera across its whole range. */
+const MAX_NOTCHES = 3;
+
+/**
+ * How far a wheel event turned the wheel, in notches of a mouse wheel; positive
+ * is scrolling down. A trackpad sends many events of a small fraction each.
+ */
+export function wheelNotches(
+  event: Pick<WheelEvent, 'deltaMode' | 'deltaX' | 'deltaY' | 'shiftKey'>,
+): number {
+  // First, as Firefox reports lines only to pages that ask for the unit before the distance.
+  const notch = NOTCH[event.deltaMode] ?? NOTCH[0];
+  // With Shift held, which is the boost key, browsers turn the wheel's movement sideways.
+  const delta = event.deltaY || (event.shiftKey ? event.deltaX : 0);
+  return Math.min(MAX_NOTCHES, Math.max(-MAX_NOTCHES, delta / notch));
+}
+
 /**
  * Mouse look and mouse buttons. Clicking the element captures the pointer (the
  * browser hides the cursor and reports raw movement); Esc releases it. Movement
@@ -45,7 +64,7 @@ export class Pointer {
     return delta;
   }
 
-  /** Wheel movement since the last call, in notches; positive is scrolling down (towards you). */
+  /** Wheel movement since the last call, in notches and fractions of one; positive is scrolling down (towards you). */
   consumeWheel(): number {
     const wheel = this.wheel;
     this.wheel = 0;
@@ -81,9 +100,7 @@ export class Pointer {
 
   private readonly onWheel = (event: WheelEvent): void => {
     event.preventDefault();
-    // Mice report a notch as about 100 pixels and trackpads send many small deltas,
-    // so count direction per event and let trackpads scroll a little faster.
-    this.wheel += Math.sign(event.deltaY);
+    this.wheel += wheelNotches(event);
   };
 
   private readonly onMouseMove = (event: MouseEvent): void => {

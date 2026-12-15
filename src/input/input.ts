@@ -40,9 +40,9 @@ export const bindings: Record<Action, readonly string[]> = {
   up: ['Space', 'KeyE'],
   down: ['KeyQ'],
   fast: ['ShiftLeft', 'ShiftRight'],
-  boost: ['Space'],
+  boost: ['ShiftLeft', 'ShiftRight'],
   // Left click fires too; this is for playing without a mouse.
-  fire: ['Enter', 'NumpadEnter'],
+  fire: ['Space'],
   // Aiming without a mouse: the arrow keys turn the turret and raise the barrel.
   aimLeft: ['ArrowLeft'],
   aimRight: ['ArrowRight'],

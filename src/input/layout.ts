@@ -6,7 +6,6 @@ interface KeyboardLayoutApi {
 
 const NAMED_KEYS: Record<string, string> = {
   Space: 'Space',
-  Enter: 'Enter',
   Escape: 'Esc',
   F3: 'F3',
   ShiftLeft: 'Shift',

@@ -52,7 +52,11 @@ export class DebugPanel {
     this.addAction('Copy values as JSON', () => {
       void navigator.clipboard.writeText(JSON.stringify({ config, blocks }, null, 2));
     });
-    this.addAction('Reset to defaults', () => this.gui.reset());
+  }
+
+  /** Put every value back to what it was when the panel was made. */
+  reset(): void {
+    this.gui.reset();
   }
 
   /** Called continuously while a value is being dragged. */

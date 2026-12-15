@@ -446,6 +446,72 @@ describe('tank and terrain', () => {
     expect(state.z).toBeGreaterThan(35);
   });
 
+  /** A bank rising one block every two, with a two-block slab of concrete over it that it runs up into. */
+  function bankUnderSlab(world: World): void {
+    for (let step = 0; step < 8; step++) raise(world, 0, 40 + step * 2, 95, 95, step + 1);
+    for (let z = 44; z < 90; z++) {
+      for (let x = 30; x < 66; x++) {
+        world.setBlock(x, GROUND + 6, z, Block.Concrete);
+        world.setBlock(x, GROUND + 7, z, Block.Concrete);
+      }
+    }
+  }
+
+  function overlaps(state: TankState, world: World): boolean {
+    const { x, z, yaw, y, slopeX, slopeZ } = state;
+    return isBlocked(world, x, z, yaw, y, slopeX, slopeZ);
+  }
+
+  it('is stopped by a ceiling that rising ground lifts it into, and can back out', () => {
+    for (const boost of [false, true]) {
+      const world = flatWorld(bankUnderSlab);
+      const state = tankOn(world, 48, 30);
+      drive(state, world, { ...AHEAD, boost }, 4, () => {
+        expect(overlaps(state, world)).toBe(false);
+      });
+      expect(state.z).toBeGreaterThan(42);
+      expect(state.y).toBeLessThan(GROUND + 6);
+      drive(state, world, { ...IDLE, throttle: -1 }, 3);
+      expect(state.z).toBeLessThan(38);
+    }
+  });
+
+  it('can only leave the way it came when its nose ends up inside something solid', () => {
+    const world = flatWorld();
+    const state = tankOn(world);
+    // A thick block of concrete over the front of the hull.
+    raise(world, 30, 32, 66, 60, 6);
+    expect(overlaps(state, world)).toBe(true);
+    drive(state, world, AHEAD, 3);
+    expect(state.z).toBeLessThan(30.5);
+    drive(state, world, { ...IDLE, throttle: -1 }, 2);
+    expect(overlaps(state, world)).toBe(false);
+    expect(state.z).toBeLessThan(28);
+  });
+
+  it('is not tipped up into a ceiling when the ground goes from under one end', () => {
+    const world = flatWorld((w) => {
+      for (let z = 20; z < 45; z++) {
+        for (let x = 40; x < 57; x++) w.setBlock(x, GROUND + 2, z, Block.Concrete);
+      }
+    });
+    const state = tankOn(flatWorld());
+    const crater = (bottom: number) => {
+      for (let z = 20; z < 31; z++) {
+        for (let x = 40; x < 57; x++) world.fillColumn(x, z, bottom, GROUND, Block.Air);
+      }
+    };
+    crater(GROUND - 5);
+    drive(state, world, IDLE, 2, () => expect(overlaps(state, world)).toBe(false));
+    // With the rest of the ground gone too there is nothing left to hold it up.
+    for (let z = 31; z < 45; z++) {
+      for (let x = 40; x < 57; x++) world.fillColumn(x, z, GROUND - 5, GROUND, Block.Air);
+    }
+    drive(state, world, IDLE, 2, () => expect(overlaps(state, world)).toBe(false));
+    expect(state.y).toBe(GROUND - 5);
+    expect(state.grounded).toBe(true);
+  });
+
   it('lands on top of a building rather than inside it when placed there', () => {
     const world = flatWorld((w) => {
       // A hollow box with a roof.

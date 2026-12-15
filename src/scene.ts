@@ -24,7 +24,6 @@ export class GameScene {
     this.scene.background = this.sky;
     this.scene.fog = this.fog;
 
-    this.sun.castShadow = true;
     this.sun.shadow.bias = -0.0005;
     this.sun.shadow.normalBias = 0.05;
     this.scene.add(this.sun, this.sun.target, this.hemisphere);
@@ -48,6 +47,8 @@ export class GameScene {
     this.hemisphere.intensity = light.hemiIntensity;
 
     this.renderer.shadowMap.enabled = render.shadows;
+    // Materials have shadows compiled in or out, and only notice a change in the lights.
+    this.sun.castShadow = render.shadows;
     const shadow = this.sun.shadow;
     if (shadow.mapSize.x !== render.shadowMapSize) {
       shadow.mapSize.setScalar(render.shadowMapSize);

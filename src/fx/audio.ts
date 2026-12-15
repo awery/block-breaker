@@ -72,6 +72,7 @@ export class Sound {
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (!this.context) return;
+    this.applyVolume();
     if (muted) void this.context.suspend();
     else void this.context.resume();
   }
@@ -86,6 +87,7 @@ export class Sound {
       limiter.connect(context.destination);
       this.master = context.createGain();
       this.master.connect(limiter);
+      this.applyVolume();
       const samples = Math.floor(context.sampleRate * NOISE_SECONDS);
       this.noise = context.createBuffer(1, samples, context.sampleRate);
       const data = this.noise.getChannelData(0);
@@ -114,6 +116,8 @@ export class Sound {
   engine(speed: number, effort: number): void {
     const { context, engineFilter, engineGain } = this;
     if (!context || !engineFilter || !engineGain || context.state !== 'running') return;
+    // The engine runs on without anything starting it, so it has to follow the setting itself.
+    this.applyVolume();
     const { engineVolume, engineIdleHz, engineTopHz } = config.audio;
     const pitch = engineIdleHz + (engineTopHz - engineIdleHz) * Math.min(1.5, Math.abs(speed));
     const now = context.currentTime;
@@ -194,10 +198,15 @@ export class Sound {
     this.engineGain = gain;
   }
 
+  /** Bring the loudness of everything into line with the volume setting. */
+  private applyVolume(): void {
+    if (this.master) this.master.gain.value = config.audio.volume;
+  }
+
   /** The current time on the audio clock, or null if sound is not available. */
   private begin(): number | null {
     if (!this.context || !this.master || this.context.state !== 'running') return null;
-    this.master.gain.value = config.audio.volume;
+    this.applyVolume();
     return this.context.currentTime;
   }
 
