@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { config } from '../config';
+import { config, weaponKeys, type Config } from '../config';
 import { TrackPath, type SidePoint, type TrackPoint } from './trackPath';
+import { weaponColors } from './weapons';
 
 /** Left and right, as the sign of the tank's local X axis. */
 const SIDES = [1, -1] as const;
@@ -62,6 +63,18 @@ function tube(radius: number, length: number, x: number, y: number, z: number) {
     .translate(x, y, z);
 }
 
+/** A round bar lying front to back that comes to a point at the front, its base centred on a point. */
+function spike(radius: number, length: number, x: number, y: number, z: number) {
+  return new THREE.ConeGeometry(radius, length, ROUND_SIDES)
+    .rotateX(Math.PI / 2)
+    .translate(x, y, z + length / 2);
+}
+
+/** A ball, centred on a point. */
+function ball(radius: number, x: number, y: number, z: number) {
+  return new THREE.SphereGeometry(radius, ROUND_SIDES, 5).rotateX(Math.PI / 2).translate(x, y, z);
+}
+
 /** A round slab standing upright, centred on a point. */
 function drum(radius: number, height: number, x: number, y: number, z: number) {
   return new THREE.CylinderGeometry(radius, radius, height, ROUND_SIDES)
@@ -105,6 +118,11 @@ class Parts {
   }
 }
 
+/** The paints that can differ from one tank to the next. Any left out come from the config. */
+export type TankColors = Partial<
+  Pick<Config['tank'], 'hullColor' | 'turretColor' | 'trimColor' | 'barrelColor'>
+>;
+
 /**
  * What the tank looks like: a hull with a sloped nose, two tracks of moving
  * links, a turret that turns and a barrel that tips. Built from simple shapes,
@@ -119,7 +137,7 @@ export class TankModel {
   readonly turret = new THREE.Group();
   /** Tips about its X axis; the gun points along its +Z. */
   readonly barrel = new THREE.Group();
-  /** Sits at the tip of the barrel. */
+  /** Sits where the next shot leaves the gun: the tip of the barrel, or of one of several. */
   readonly muzzle = new THREE.Object3D();
   /** Where the barrel is hinged, in the turret's frame. Recoil slides the barrel back from here. */
   readonly barrelHinge = new THREE.Vector3();
@@ -140,9 +158,15 @@ export class TankModel {
   private readonly trackPoint: TrackPoint = { z: 0, y: 0, tangentZ: 0, tangentY: 1 };
   private readonly part = new THREE.Object3D();
   private readonly materials: THREE.Material[] = [];
+  /** A gun for each weapon, of which one is fitted, and where its shots leave from, in the barrel's frame. */
+  private readonly guns: THREE.Group[] = [];
+  private readonly tubes: THREE.Vector3[][] = [];
+  private gun = 0;
+  private tube = 0;
 
-  constructor() {
-    const t = config.tank;
+  /** @param colors paints that differ from the config's, to tell one tank from another */
+  constructor(colors: TankColors = {}) {
+    const t = { ...config.tank, ...colors };
     const { width, height, length } = t;
     const keep = <T extends THREE.Material>(made: T): T => {
       this.materials.push(made);
@@ -430,9 +454,10 @@ export class TankModel {
       ),
     );
 
-    // --- Gun ------------------------------------------------------------------
-    // Hinged just inside the turret's front. A block where it meets the turret, a
-    // thicker sleeve at the base and a muzzle brake at the tip.
+    // --- Guns -----------------------------------------------------------------
+    // Hinged just inside the turret's front, on a block where they meet the turret.
+    // Each weapon has a gun of its own, with trim in the colour of its crates, so
+    // that what a tank is about to fire can be seen from across the arena.
     const barrelLength = length * 0.56;
     const barrelRadius = height * 0.065;
     this.barrelHinge.set(0, turretHeight * 0.5, turretLength * 0.36);
@@ -444,14 +469,184 @@ export class TankModel {
       barrel,
       steel,
       box(turretWidth * 0.36, turretHeight * 0.7, mountLength, 0, 0, mountLength * 0.4),
-      tube(barrelRadius, barrelLength - barrelStart, 0, 0, (barrelStart + barrelLength) / 2),
-      tube(barrelRadius * 1.4, barrelLength * 0.22, 0, 0, barrelStart + barrelLength * 0.14),
-      tube(barrelRadius * 1.6, barrelLength * 0.09, 0, 0, barrelLength * 0.94),
     );
-    this.muzzle.position.set(0, 0, barrelLength);
+    const fit = (key: (typeof weaponKeys)[number], tubes: [x: number, y: number, z: number][]) => {
+      const gun = new THREE.Group();
+      gun.visible = false;
+      barrel.add(gun);
+      const index = weaponKeys.indexOf(key);
+      this.guns[index] = gun;
+      this.tubes[index] = tubes.map(([x, y, z]) => new THREE.Vector3(x, y, z));
+      return { gun, accent: paint(weaponColors[key]) };
+    };
+
+    // Cannon: a long barrel with a thicker sleeve at the base and a muzzle brake at the tip.
+    {
+      const { gun } = fit('cannon', [[0, 0, barrelLength]]);
+      parts.add(
+        gun,
+        steel,
+        tube(barrelRadius, barrelLength - barrelStart, 0, 0, (barrelStart + barrelLength) / 2),
+        tube(barrelRadius * 1.4, barrelLength * 0.22, 0, 0, barrelStart + barrelLength * 0.14),
+        tube(barrelRadius * 1.6, barrelLength * 0.09, 0, 0, barrelLength * 0.94),
+      );
+    }
+
+    // Machine gun: two thin barrels side by side in a cooling jacket, fed from a box on the side.
+    {
+      const reach = barrelLength * 0.66;
+      const apart = barrelRadius * 1.25;
+      const jacket = reach * 0.4;
+      const { gun, accent } = fit('machineGun', [
+        [apart, 0, reach],
+        [-apart, 0, reach],
+      ]);
+      for (const side of SIDES) {
+        parts.add(
+          gun,
+          steel,
+          tube(
+            barrelRadius * 0.58,
+            reach - barrelStart,
+            side * apart,
+            0,
+            (barrelStart + reach) / 2,
+          ),
+          tube(barrelRadius * 0.85, reach * 0.07, side * apart, 0, reach * 0.965),
+        );
+      }
+      parts.add(
+        gun,
+        steel,
+        box(
+          apart * 2 + barrelRadius * 2.6,
+          barrelRadius * 2.8,
+          jacket,
+          0,
+          0,
+          barrelStart + jacket / 2,
+        ),
+      );
+      // Slots along the jacket, and the box of rounds.
+      for (let i = 0; i < 3; i++) {
+        parts.add(
+          gun,
+          rubber,
+          box(
+            apart * 2 + barrelRadius * 2.7,
+            barrelRadius * 0.9,
+            jacket * 0.14,
+            0,
+            0,
+            barrelStart + jacket * (0.25 + i * 0.25),
+          ),
+        );
+      }
+      parts.add(
+        gun,
+        accent,
+        box(
+          barrelRadius * 2.6,
+          barrelRadius * 3.2,
+          jacket * 0.55,
+          apart + barrelRadius * 2.9,
+          -barrelRadius * 0.4,
+          barrelStart + jacket * 0.4,
+        ),
+      );
+    }
+
+    // Mortar: a short fat tube, banded, that points at the sky.
+    {
+      const reach = barrelLength * 0.46;
+      const bore = barrelRadius * 2.3;
+      const { gun, accent } = fit('mortar', [[0, 0, reach]]);
+      parts.add(
+        gun,
+        steel,
+        tube(bore, reach - barrelStart, 0, 0, (barrelStart + reach) / 2),
+        tube(bore * 1.28, reach * 0.2, 0, 0, barrelStart + reach * 0.12),
+        tube(bore * 1.2, reach * 0.12, 0, 0, reach * 0.94),
+      );
+      parts.add(gun, accent, tube(bore * 1.1, reach * 0.1, 0, 0, reach * 0.6));
+      parts.add(gun, rubber, tube(bore * 0.78, reach * 0.02, 0, 0, reach + reach * 0.005));
+    }
+
+    // Rockets: a box of six tubes, three across and two deep, with the rockets' noses showing.
+    {
+      const podWidth = turretWidth * 0.68;
+      const podHeight = turretHeight * 1.05;
+      const reach = barrelLength * 0.56;
+      // Clear of the deck when the gun is level.
+      const lift = podHeight / 2 - this.barrelHinge.y + height * 0.02;
+      const across = podWidth * 0.3;
+      const up = podHeight * 0.24;
+      const tubes: [number, number, number][] = [];
+      for (const row of [1, -1]) {
+        for (const column of [-1, 0, 1]) tubes.push([column * across, lift + row * up, reach]);
+      }
+      // One from each end in turn, so a salvo ripples across the box.
+      const order = [0, 5, 2, 3, 1, 4].map((index) => tubes[index]);
+      const { gun, accent } = fit('rockets', order);
+      const start = barrelStart * 0.5;
+      parts.add(gun, steel, box(podWidth, podHeight, reach - start, 0, lift, (start + reach) / 2));
+      parts.add(
+        gun,
+        accent,
+        box(podWidth * 1.03, podHeight * 1.04, reach * 0.09, 0, lift, start + reach * 0.3),
+        box(podWidth * 1.03, podHeight * 1.04, reach * 0.09, 0, lift, reach * 0.86),
+      );
+      for (const [x, y] of tubes) {
+        parts.add(gun, rubber, tube(podHeight * 0.17, reach * 0.03, x, y, reach + reach * 0.005));
+        parts.add(gun, accent, spike(podHeight * 0.12, reach * 0.11, x, y, reach));
+      }
+    }
+
+    // Mega bomb: a launcher too wide for the turret, with the bomb's nose sticking out of it.
+    {
+      const bore = turretHeight * 0.62;
+      const reach = barrelLength * 0.52;
+      const lift = bore * 1.12 - this.barrelHinge.y + height * 0.02;
+      const { gun, accent } = fit('megaBomb', [[0, lift, reach + bore * 0.8]]);
+      const start = barrelStart * 0.5;
+      parts.add(
+        gun,
+        steel,
+        tube(bore, reach - start, 0, lift, (start + reach) / 2),
+        tube(bore * 1.12, reach * 0.16, 0, lift, start + reach * 0.14),
+        tube(bore * 1.14, reach * 0.12, 0, lift, reach * 0.94),
+      );
+      parts.add(
+        gun,
+        accent,
+        tube(bore * 1.05, reach * 0.07, 0, lift, reach * 0.42),
+        tube(bore * 1.05, reach * 0.07, 0, lift, reach * 0.62),
+        ball(bore * 0.8, 0, lift, reach),
+      );
+      parts.add(gun, steel, tube(bore * 0.2, bore * 0.3, 0, lift, reach + bore * 0.8));
+    }
+
     barrel.add(this.muzzle);
+    this.setGun(0);
 
     parts.build();
+  }
+
+  /** Fit the gun of a weapon, by its place in `weaponKeys`. Its shots leave from the tip of it. */
+  setGun(index: number): void {
+    const fitted = this.guns[index] ? index : 0;
+    this.guns[this.gun].visible = false;
+    this.guns[fitted].visible = true;
+    this.gun = fitted;
+    this.tube = 0;
+    this.muzzle.position.copy(this.tubes[fitted][0]);
+  }
+
+  /** A shot has left the gun: with more than one barrel or tube, the next leaves from the next. */
+  nextTube(): void {
+    const tubes = this.tubes[this.gun];
+    this.tube = (this.tube + 1) % tubes.length;
+    this.muzzle.position.copy(tubes[this.tube]);
   }
 
   /** Lay one track's links round its loop and turn its wheels. `index` 0 is the left track. */

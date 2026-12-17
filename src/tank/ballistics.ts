@@ -1,4 +1,4 @@
-import { raycastVoxels, type VoxelHit } from '../world/raycast';
+import { raycastVoxels, type LineTest, type VoxelHit } from '../world/raycast';
 
 interface Blocks {
   getBlock(x: number, y: number, z: number): number;
@@ -66,7 +66,8 @@ export function stepShell(
 
 /**
  * Follow a shell until it hits something or `maxSeconds` pass. The shell is
- * left where it ended up; returns whether that is an impact.
+ * left where it ended up; returns whether that is an impact. Only blocks stop
+ * it, unless `meets` says what else is in its way.
  */
 export function traceShell(
   world: Blocks,
@@ -74,9 +75,20 @@ export function traceShell(
   gravity: number,
   stepSeconds: number,
   maxSeconds: number,
+  meets: LineTest | null = null,
 ): boolean {
   for (let time = 0; time < maxSeconds; time += stepSeconds) {
-    if (stepShell(world, shell, gravity, stepSeconds)) return true;
+    const { x, y, z } = shell;
+    const hit = stepShell(world, shell, gravity, stepSeconds);
+    // Asked about the way as far as the block, so the nearer of the two is what stops the shell.
+    const met = meets ? meets(x, y, z, shell.x, shell.y, shell.z) : null;
+    if (met !== null) {
+      shell.x = x + (shell.x - x) * met;
+      shell.y = y + (shell.y - y) * met;
+      shell.z = z + (shell.z - z) * met;
+      return true;
+    }
+    if (hit) return true;
   }
   return false;
 }

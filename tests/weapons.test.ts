@@ -262,6 +262,38 @@ describe('weapons', () => {
     expect(due).toBe(0);
   });
 
+  it('fires a weapon with limited shots only while it has some, and marks its shells', () => {
+    const weapons = new Weapons();
+    weapons.owner = 3;
+    weapons.select(4);
+    weapons.ammo[4] = 1;
+    expect(weapons.fire(0, 20, 0, 0, 0, 1)).toBe(true);
+    expect(weapons.ammo[4]).toBe(0);
+    expect(weapons.shells[0].owner).toBe(3);
+    // Loaded again, but nothing left to fire.
+    weapons.update(
+      { getBlock: () => 0, sizeX: 192, sizeZ: 192 },
+      config.megaBomb.reload + 1,
+      () => {},
+    );
+    expect(weapons.readiness).toBe(1);
+    expect(weapons.fire(0, 20, 0, 0, 0, 1)).toBe(false);
+    // The others are not limited unless told to be.
+    weapons.select(0);
+    expect(weapons.fire(0, 20, 0, 0, 0, 1)).toBe(true);
+    expect(weapons.ammo[0]).toBe(Infinity);
+  });
+
+  it('says while a burst is still leaving the gun', () => {
+    const weapons = new Weapons();
+    weapons.select(3);
+    expect(weapons.bursting).toBe(false);
+    weapons.fire(0, 20, 0, 0, 0, 1);
+    expect(weapons.bursting).toBe(true);
+    weapons.select(0);
+    expect(weapons.bursting).toBe(false);
+  });
+
   it('scatters shots within the spread of the weapon and keeps their speed', () => {
     const weapons = new Weapons();
     const { spread, shellSpeed } = config.rockets;

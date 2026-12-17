@@ -14,6 +14,7 @@ export type Action =
   | 'aimDown'
   | 'centerTurret'
   | 'toggleAimMode'
+  | 'toggleAimAssist'
   | 'weapon1'
   | 'weapon2'
   | 'weapon3'
@@ -50,6 +51,8 @@ export const bindings: Record<Action, readonly string[]> = {
   aimDown: ['ArrowDown'],
   centerTurret: ['KeyC'],
   toggleAimMode: ['KeyT'],
+  // Keyboard aim: whether the gun follows enemies and raises itself.
+  toggleAimAssist: ['KeyL'],
   // The number row by position, so no Shift is needed on AZERTY, where it prints & é " ' (.
   weapon1: ['Digit1', 'Numpad1'],
   weapon2: ['Digit2', 'Numpad2'],

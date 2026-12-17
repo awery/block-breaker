@@ -1,5 +1,8 @@
+import { difficulties, type Difficulty } from '../arcade/bot';
 import { config, qualityLevels, type Quality } from '../config';
-import type { Settings } from '../settings';
+import { botCounts, roundLengths, type GameMode, type Settings } from '../settings';
+import { keyCaps, keyRows, logo, type KeyRow } from './dom';
+import { sign, type Sign } from './icons';
 
 /** What the menus ask the game to do. */
 export interface MenuActions {
@@ -8,17 +11,52 @@ export interface MenuActions {
   resume(): void;
   /** Build a new world from the pause menu and carry on in it. */
   newWorld(seed: string): void;
+  /** Start the arcade round again, in a fresh copy of the same world. */
+  again(): void;
   /** Leave the game for the start screen. */
   toTitle(): void;
   /** A setting was changed; `settings` is already updated. */
   settingsChanged(): void;
   /** The keys and what they do, for the list on the start screen. */
-  controls(keyboardAim: boolean): readonly (readonly [keys: string, action: string])[];
+  controls(keyboardAim: boolean): readonly KeyRow[];
 }
 
-type Screen = 'start' | 'pause' | 'settings';
+type Screen = 'start' | 'pause' | 'settings' | 'results';
+
+/**
+ * The buttons under the results stay off for this long, in milliseconds. Firing
+ * is tapping Space or clicking, and the round ends in the middle of that: it must
+ * not press a button before the player has seen who won.
+ */
+const RESULTS_HOLD_MS = 1200;
 
 const QUALITY_NAMES: Record<Quality, string> = { low: 'Low', medium: 'Medium', high: 'High' };
+const DIFFICULTY_NAMES: Record<Difficulty, string> = {
+  easy: 'Easy',
+  normal: 'Normal',
+  hard: 'Hard',
+};
+const TAGLINES: Record<GameMode, string> = {
+  free: 'One tank, one village, and nothing that has to stay standing.',
+  arcade: 'A timed fight in the village. Most kills wins; blocks destroyed settle a tie.',
+};
+/** The two ways to play, as the start screen offers them. */
+const MODES: readonly (readonly [GameMode, Sign, string, string])[] = [
+  ['free', 'block', 'Free play', 'Smash everything'],
+  ['arcade', 'cup', 'Arcade', 'Battle the bots'],
+];
+
+/** A line of the table shown when an arcade round ends. */
+export interface ResultRow {
+  name: string;
+  color: string;
+  kills: number;
+  deaths: number;
+  blocks: number;
+  you: boolean;
+  /** Came first outright; nobody did in a draw. */
+  winner: boolean;
+}
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -38,18 +76,28 @@ function button(text: string, onClick: () => void, className = ''): HTMLButtonEl
   return made;
 }
 
+/** The heading of a menu, on a slanted strip. */
+function heading(text: string): HTMLElement {
+  const made = element('h2');
+  made.append(element('span', '', text));
+  return made;
+}
+
 /** A row of options of which one is chosen, such as Low / Medium / High. */
 class Choice<T extends string> {
   readonly root = element('div', 'menu-choice');
   private readonly inputs = new Map<T, HTMLInputElement>();
 
+  /** @param options each a value and what to show for it: a word or two, or something built for it */
   constructor(
     name: string,
-    options: readonly (readonly [T, string])[],
+    options: readonly (readonly [T, string | readonly Node[]])[],
     onPick: (value: T) => void,
+    className = '',
   ) {
     this.root.setAttribute('role', 'radiogroup');
-    for (const [value, text] of options) {
+    if (className) this.root.classList.add(className);
+    for (const [value, shown] of options) {
       const label = element('label');
       const input = element('input');
       input.type = 'radio';
@@ -57,7 +105,9 @@ class Choice<T extends string> {
       input.addEventListener('change', () => {
         if (input.checked) onPick(value);
       });
-      label.append(input, element('span', '', text));
+      const face = element('span');
+      face.append(...(typeof shown === 'string' ? [shown] : shown));
+      label.append(input, face);
       this.root.append(label);
       this.inputs.set(value, input);
     }
@@ -88,9 +138,25 @@ export class Menu {
 
   private readonly startSeed = element('input');
   private readonly pauseSeed = element('input');
-  private readonly controlsList = element('dl', 'menu-controls');
+  private readonly controlsList = element('div', 'key-list');
   private readonly pauseScore = element('p', 'menu-score');
+  private readonly tagline = element('p', 'menu-tagline');
+  private readonly modeChoice: Choice<GameMode>;
+  private readonly lengthChoice: Choice<string>;
+  private readonly botsChoice: Choice<string>;
+  private readonly difficultyChoice: Choice<Difficulty>;
+  private readonly arcadeRows = element('div', 'menu-arcade');
+  private readonly newWorldForm = element('form', 'menu-new-world');
+  private readonly restartButton: HTMLButtonElement;
+  private readonly againButton: HTMLButtonElement;
+  private readonly leaveButton: HTMLButtonElement;
+  private resultsHold = 0;
+  private readonly resultsHeadline = element('p', 'results-headline');
+  private readonly resultsNote = element('p', 'menu-note');
+  private readonly resultsBody = element('tbody');
   private readonly aimChoices: Choice<'mouse' | 'keys'>[] = [];
+  private readonly assistChoice: Choice<'on' | 'off'>;
+  private readonly assistRow = element('div', 'menu-group');
   private readonly qualityChoice: Choice<Quality>;
   private readonly volume = element('input');
   private readonly volumeValue = element('output');
@@ -98,6 +164,7 @@ export class Menu {
   private readonly sensitivityValue = element('output');
   private readonly debug = element('input');
   private readonly playButton: HTMLButtonElement;
+  private readonly playText = element('span');
   private readonly resumeButton: HTMLButtonElement;
   private readonly settingsBack: HTMLButtonElement;
 
@@ -107,9 +174,54 @@ export class Menu {
     private readonly defaults: Readonly<Settings>,
     private readonly actions: MenuActions,
   ) {
-    this.playButton = button('Play', () => this.actions.play(this.startSeed.value), 'primary');
+    this.playButton = button('', () => this.actions.play(this.startSeed.value), 'primary big');
+    this.playButton.append(sign('play'), this.playText, keyCaps(['Enter']));
     this.resumeButton = button('Resume', () => this.actions.resume(), 'primary');
     this.settingsBack = button('Back', () => this.show(this.settingsFrom), 'primary');
+    this.restartButton = button('Restart the round', () => this.actions.again());
+    this.againButton = button('Play again', () => this.actions.again(), 'primary');
+    this.leaveButton = button('Back to the start screen', () => this.actions.toTitle());
+    /** A choice that is saved as soon as it is made. */
+    const saved = <T extends string>(
+      name: string,
+      options: readonly (readonly [T, string | readonly Node[]])[],
+      pick: (value: T) => void,
+      className = '',
+    ) =>
+      new Choice<T>(
+        name,
+        options,
+        (value) => {
+          pick(value);
+          this.actions.settingsChanged();
+          this.refresh();
+        },
+        className,
+      );
+    this.modeChoice = saved<GameMode>(
+      'mode',
+      MODES.map(
+        ([mode, picture, name, line]) =>
+          [mode, [sign(picture), element('b', '', name), element('small', '', line)]] as const,
+      ),
+      (mode) => (this.settings.mode = mode),
+      'menu-cards',
+    );
+    this.lengthChoice = saved(
+      'round-length',
+      roundLengths.map((minutes) => [String(minutes), `${minutes} min`] as const),
+      (minutes) => (this.settings.roundMinutes = Number(minutes)),
+    );
+    this.botsChoice = saved(
+      'bots',
+      botCounts.map((count) => [String(count), String(count)] as const),
+      (count) => (this.settings.bots = Number(count)),
+    );
+    this.difficultyChoice = saved(
+      'difficulty',
+      difficulties.map((level) => [level, DIFFICULTY_NAMES[level]] as const),
+      (level) => (this.settings.difficulty = level),
+    );
     this.qualityChoice = new Choice(
       'quality',
       qualityLevels.map((level) => [level, QUALITY_NAMES[level]] as const),
@@ -119,10 +231,32 @@ export class Menu {
         this.actions.settingsChanged();
       },
     );
+    this.assistChoice = new Choice(
+      'aim-assist',
+      [
+        ['on', 'On'],
+        ['off', 'Off'],
+      ],
+      (value) => {
+        this.settings.aimAssist = value === 'on';
+        this.actions.settingsChanged();
+      },
+    );
+    const assist = element('div', 'menu-row');
+    assist.append(element('span', 'menu-label', 'Aim help'), this.assistChoice.root);
+    this.assistRow.append(
+      assist,
+      element(
+        'p',
+        'menu-note',
+        'The gun follows the enemy in front of it and sets its own height. Left and right pick another.',
+      ),
+    );
     this.screens = {
       start: this.buildStart(),
       pause: this.buildPause(),
       settings: this.buildSettings(),
+      results: this.buildResults(),
     };
     this.root.append(...Object.values(this.screens));
     // Before the game's own key handling, and wherever the focus happens to be.
@@ -153,11 +287,54 @@ export class Menu {
     this.show('start');
   }
 
-  showPause(seed: string, destroyed: number, best: number): void {
+  /**
+   * The pause menu, with a line on how the game stands. In an arcade round it
+   * offers to start the round again in place of building a new world.
+   */
+  showPause(seed: string, standing: string, arcade = false): void {
     this.setSeed(seed);
-    const count = (blocks: number) => blocks.toLocaleString('en');
-    this.pauseScore.textContent = `${count(destroyed)} blocks destroyed · best ${count(best)}`;
+    this.pauseScore.textContent = standing;
+    this.newWorldForm.style.display = arcade ? 'none' : '';
+    this.restartButton.style.display = arcade ? '' : 'none';
     this.show('pause');
+  }
+
+  /**
+   * The end of an arcade round: who won, and everyone's score, best first. The
+   * buttons under it come on after a moment.
+   */
+  showResults(headline: string, note: string, rows: readonly ResultRow[]): void {
+    this.resultsHeadline.textContent = headline;
+    this.resultsNote.textContent = note;
+    this.resultsBody.replaceChildren(
+      ...rows.map((row, index) => {
+        const line = element('tr', row.you ? 'you' : '');
+        const name = element('td', '', row.name);
+        name.style.setProperty('--tank', row.color);
+        // The winner wears a crown in place of a number.
+        const place = element('td', 'place', row.winner ? '' : String(index + 1));
+        if (row.winner) place.append(sign('crown'));
+        line.append(
+          place,
+          name,
+          element('td', '', String(row.kills)),
+          element('td', '', String(row.deaths)),
+          element('td', '', row.blocks.toLocaleString('en')),
+        );
+        return line;
+      }),
+    );
+    this.setResultsButtons(false);
+    this.show('results');
+    clearTimeout(this.resultsHold);
+    this.resultsHold = window.setTimeout(() => {
+      this.setResultsButtons(true);
+      if (this.screen === 'results') this.againButton.focus();
+    }, RESULTS_HOLD_MS);
+  }
+
+  private setResultsButtons(on: boolean): void {
+    this.againButton.disabled = this.leaveButton.disabled = !on;
   }
 
   hide(): void {
@@ -171,17 +348,30 @@ export class Menu {
   refresh(): void {
     const { settings } = this;
     for (const choice of this.aimChoices) choice.set(settings.keyboardAim ? 'keys' : 'mouse');
+    this.assistChoice.set(settings.aimAssist ? 'on' : 'off');
+    // The help is for keyboard aim only.
+    this.assistRow.style.display = settings.keyboardAim ? '' : 'none';
     this.qualityChoice.set(settings.quality);
+    this.modeChoice.set(settings.mode);
+    this.lengthChoice.set(String(settings.roundMinutes));
+    this.botsChoice.set(String(settings.bots));
+    this.difficultyChoice.set(settings.difficulty);
+    const arcade = settings.mode === 'arcade';
+    this.arcadeRows.style.display = arcade ? '' : 'none';
+    this.tagline.textContent = TAGLINES[settings.mode];
+    this.playText.textContent = arcade ? 'Fight!' : 'Play';
     this.volume.value = String(Math.round(settings.volume * 100));
     this.volumeValue.textContent = `${Math.round(settings.volume * 100)}%`;
     this.sensitivity.value = String(settings.sensitivity);
+    // How far along its track each slider is, for the part of the track that is filled in.
+    for (const slider of [this.volume, this.sensitivity]) {
+      const min = Number(slider.min);
+      const share = (Number(slider.value) - min) / (Number(slider.max) - min || 1);
+      slider.style.setProperty('--fill', `${(share * 100).toFixed(1)}%`);
+    }
     this.sensitivityValue.textContent = `×${(settings.sensitivity / this.defaults.sensitivity).toFixed(1)}`;
     this.debug.checked = settings.debug;
-    this.controlsList.replaceChildren(
-      ...this.actions
-        .controls(settings.keyboardAim)
-        .flatMap(([keys, action]) => [element('dt', '', keys), element('dd', '', action)]),
-    );
+    this.controlsList.replaceChildren(...keyRows(this.actions.controls(settings.keyboardAim)));
   }
 
   private show(screen: Screen): void {
@@ -191,7 +381,12 @@ export class Menu {
     for (const [name, panel] of Object.entries(this.screens)) {
       panel.style.display = name === screen ? '' : 'none';
     }
-    const first = { start: this.playButton, pause: this.resumeButton, settings: this.volume };
+    const first = {
+      start: this.playButton,
+      pause: this.resumeButton,
+      settings: this.volume,
+      results: this.againButton,
+    };
     first[screen].focus();
   }
 
@@ -211,13 +406,11 @@ export class Menu {
     const row = element('div', 'menu-row');
     const label = element('label', '', 'World seed');
     label.htmlFor = id;
-    row.append(
-      label,
-      input,
-      button('Random', () => {
-        input.value = randomSeed();
-      }),
-    );
+    const random = button('', () => {
+      input.value = randomSeed();
+    });
+    random.append(sign('die'), 'Random');
+    row.append(label, input, random);
     return row;
   }
 
@@ -241,7 +434,8 @@ export class Menu {
   }
 
   private buildStart(): HTMLElement {
-    const panel = element('div', 'menu-panel menu-start');
+    const panel = element('div', 'menu-start');
+    const card = element('div', 'menu-panel menu-wide');
     const main = element('form', 'menu-main');
     main.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -252,23 +446,37 @@ export class Menu {
       this.playButton,
       button('Settings', () => this.openSettings('start')),
     );
+    const row = (text: string, choice: { root: HTMLElement }): HTMLElement => {
+      const made = element('div', 'menu-row');
+      made.append(element('span', 'menu-label', text), choice.root);
+      return made;
+    };
+    this.arcadeRows.append(
+      row('Round', this.lengthChoice),
+      row('Opponents', this.botsChoice),
+      row('They fight', this.difficultyChoice),
+    );
     main.append(
-      element('h1', '', 'Block Breaker Tank'),
-      element('p', 'menu-tagline', 'One tank, one village, and nothing that has to stay standing.'),
+      this.modeChoice.root,
+      this.tagline,
+      this.arcadeRows,
       this.seedRow(this.startSeed, 'menu-start-seed'),
       element('p', 'menu-note', 'The same seed always builds the same world.'),
       this.aimRow('aim-start'),
       buttons,
     );
     const side = element('div', 'menu-side');
-    side.append(element('h2', '', 'Controls'), this.controlsList);
-    panel.append(main, side);
+    side.append(element('h3', '', 'Controls'), this.controlsList);
+    card.append(main, side);
+    const title = element('h1');
+    title.append(logo());
+    panel.append(title, card);
     return panel;
   }
 
   private buildPause(): HTMLElement {
     const panel = element('div', 'menu-panel menu-narrow');
-    const form = element('form', 'menu-new-world');
+    const form = this.newWorldForm;
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       this.actions.newWorld(this.pauseSeed.value);
@@ -277,12 +485,38 @@ export class Menu {
     build.type = 'submit';
     form.append(this.seedRow(this.pauseSeed, 'menu-pause-seed'), build);
     panel.append(
-      element('h2', '', 'Paused'),
+      heading('Paused'),
       this.pauseScore,
       this.resumeButton,
       button('Settings', () => this.openSettings('pause')),
       form,
+      this.restartButton,
       button('Back to the start screen', () => this.actions.toTitle()),
+    );
+    return panel;
+  }
+
+  private buildResults(): HTMLElement {
+    const panel = element('div', 'menu-panel menu-narrow');
+    const table = element('table', 'results-table');
+    const head = element('tr');
+    head.append(
+      element('th'),
+      element('th', '', 'Tank'),
+      element('th', '', 'Kills'),
+      element('th', '', 'Deaths'),
+      element('th', '', 'Blocks'),
+    );
+    const top = element('thead');
+    top.append(head);
+    table.append(top, this.resultsBody);
+    panel.append(
+      heading('Time up!'),
+      this.resultsHeadline,
+      table,
+      this.resultsNote,
+      this.againButton,
+      this.leaveButton,
     );
     return panel;
   }
@@ -333,7 +567,7 @@ export class Menu {
     );
 
     panel.append(
-      element('h2', '', 'Settings'),
+      heading('Settings'),
       this.sliderRow('Volume', this.volume, this.volumeValue, 'menu-volume', 0, 100, 5, (value) => {
         this.settings.volume = value / 100;
       }),
@@ -352,6 +586,7 @@ export class Menu {
       quality,
       element('p', 'menu-note', 'Lower the graphics if the game does not run smoothly.'),
       this.aimRow('aim-settings'),
+      this.assistRow,
       debugLabel,
       this.settingsBack,
     );
@@ -361,9 +596,11 @@ export class Menu {
   /** The controls of the menu that is up, in order, counting a row of choices as one. */
   private focusable(): HTMLElement[] {
     if (!this.screen) return [];
-    const all = this.screens[this.screen].querySelectorAll<HTMLElement>('button, input');
+    const all = this.screens[this.screen].querySelectorAll<HTMLElement>('button:enabled, input');
     return [...all].filter(
       (control) =>
+        // Not what is hidden just now, such as the arcade's choices in free play.
+        control.getClientRects().length > 0 &&
         !(control instanceof HTMLInputElement && control.type === 'radio' && !control.checked),
     );
   }

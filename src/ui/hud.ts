@@ -1,44 +1,79 @@
+import type { WeaponKey } from '../config';
+import { keyRows, logo, type KeyRow } from './dom';
+import { sign, weaponIcon } from './icons';
+
 /**
  * On-screen overlay drawn with HTML on top of the canvas: a crosshair, a marker
  * for where the gun points, the row of weapons, the count of blocks destroyed,
- * messages that pop up, a controls hint, and the loading message.
+ * messages that pop up, a list of the controls, and the loading screen.
  */
 /** Messages kept waiting while one is showing; older ones are dropped. */
 const MAX_WAITING_TOASTS = 3;
 
+/** A weapon as the row of weapons shows it. */
+export interface WeaponSlot {
+  key: WeaponKey;
+  name: string;
+  /** The weapon's own colour. */
+  color: string;
+  /** It fires too fast for its reloading to be worth showing. */
+  rapid: boolean;
+}
+
+function element<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  parent?: HTMLElement,
+): HTMLElementTagNameMap[K] {
+  const made = document.createElement(tag);
+  made.className = className;
+  parent?.append(made);
+  return made;
+}
+
+/** Start an element's animation again, as if its class had just been given to it. */
+function replay(target: HTMLElement, className: string): void {
+  target.classList.remove(className);
+  void target.offsetWidth;
+  target.classList.add(className);
+}
+
 export class Hud {
-  private readonly crosshair = document.createElement('div');
-  private readonly gunMarker = document.createElement('div');
-  private readonly hint = document.createElement('div');
-  private readonly loading = document.createElement('div');
-  private readonly weapons = document.createElement('div');
-  private readonly notice = document.createElement('div');
-  private readonly score = document.createElement('div');
-  private readonly scoreCount = document.createElement('b');
-  private readonly scoreBest = document.createElement('span');
-  private readonly toasts = document.createElement('div');
+  private readonly crosshair = element('div', 'hud-crosshair');
+  private readonly gunMarker = element('div', 'hud-gun-marker');
+  private readonly hint = element('div', 'hud-hint');
+  private readonly hintTitle = element('b', '', this.hint);
+  private readonly hintRows = element('div', 'key-list', this.hint);
+  private readonly loading = element('div', 'hud-loading');
+  private readonly loadingText = element('p', '');
+  private readonly weapons = element('div', 'hud-weapons');
+  private readonly notice = element('div', 'hud-notice');
+  private readonly score = element('div', 'hud-score');
+  private readonly scoreCount = element('b', '');
+  private readonly scoreBest = element('span', '');
+  private readonly toasts = element('div', 'hud-toast');
   /** Messages waiting their turn, and how long the one showing has left. */
   private readonly toastQueue: string[] = [];
   private toastLeft = 0;
   private shownScore = -1;
   private shownBest = -1;
-  private weaponSlots: HTMLElement[] = [];
+  private weaponSlots: { root: HTMLElement; ammo: HTMLElement }[] = [];
   /** What the weapon row last showed, so the page is only touched when something changes. */
   private shownSelected = -1;
   private shownLoaded: number[] = [];
+  private shownAmmo: number[] = [];
 
   constructor() {
-    this.crosshair.className = 'hud-crosshair';
-    this.gunMarker.className = 'hud-gun-marker';
-    document.body.append(this.gunMarker);
-    this.hint.className = 'hud-hint';
-    this.loading.className = 'hud-loading';
-    this.weapons.className = 'hud-weapons';
-    this.notice.className = 'hud-notice';
-    this.score.className = 'hud-score';
-    this.score.append(this.scoreCount, ' blocks destroyed', this.scoreBest);
-    this.toasts.className = 'hud-toast';
+    const label = element('em', '');
+    label.textContent = 'Blocks destroyed';
+    const figures = element('div', '');
+    figures.append(label, this.scoreCount, this.scoreBest);
+    this.score.append(sign('block'), figures);
+    const bar = element('div', 'loading-bar');
+    for (let i = 0; i < 5; i++) element('i', '', bar);
+    this.loading.append(logo(), bar, this.loadingText);
     document.body.append(
+      this.gunMarker,
       this.crosshair,
       this.score,
       this.weapons,
@@ -51,32 +86,53 @@ export class Hud {
     this.setNotice(null);
   }
 
-  /** Build the row of weapons: one slot per name, labelled with its key. */
-  setWeapons(names: readonly string[]): void {
-    this.weaponSlots = names.map((name, index) => {
-      const slot = document.createElement('div');
-      slot.className = 'hud-weapon';
-      const key = document.createElement('b');
-      key.textContent = String(index + 1);
-      slot.append(key, name, document.createElement('i'));
-      return slot;
+  /** Build the row of weapons: a slot for each, with its picture, its key and its name. */
+  setWeapons(weapons: readonly WeaponSlot[]): void {
+    this.weaponSlots = weapons.map((weapon, index) => {
+      const root = element('div', weapon.rapid ? 'hud-weapon rapid' : 'hud-weapon');
+      root.style.setProperty('--accent', weapon.color);
+      root.append(weaponIcon(weapon.key));
+      // A shutter over the picture that draws back as the weapon reloads.
+      element('i', '', root);
+      element('b', '', root).textContent = String(index + 1);
+      const ammo = element('em', '', root);
+      element('span', '', root).textContent = weapon.name;
+      return { root, ammo };
     });
-    this.weapons.replaceChildren(...this.weaponSlots);
+    this.weapons.replaceChildren(...this.weaponSlots.map((slot) => slot.root));
     this.shownSelected = -1;
-    this.shownLoaded = names.map(() => -1);
+    this.shownLoaded = weapons.map(() => -1);
+    this.shownAmmo = weapons.map(() => Infinity);
   }
 
-  /** Mark the selected weapon and show how loaded each one is, from 0 to 1. */
-  updateWeapons(selected: number, loaded: (weapon: number) => number): void {
+  /**
+   * Mark the selected weapon and show how loaded each one is, from 0 to 1.
+   * `ammo` gives the shots each has left, where that is limited: the number
+   * is shown, and a weapon with none is greyed out.
+   */
+  updateWeapons(
+    selected: number,
+    loaded: (weapon: number) => number,
+    ammo?: readonly number[],
+  ): void {
     this.weaponSlots.forEach((slot, index) => {
-      // Hundredths are finer than the strip can show.
+      const shots = ammo?.[index] ?? Infinity;
+      if (shots !== this.shownAmmo[index]) {
+        // More than before: a crate was picked up.
+        if (shots > this.shownAmmo[index]) replay(slot.root, 'gained');
+        this.shownAmmo[index] = shots;
+        slot.ammo.textContent = Number.isFinite(shots) && shots > 0 ? `×${shots}` : '';
+        slot.root.classList.toggle('empty', shots <= 0);
+      }
+      // Hundredths are finer than the shutter can show.
       const amount = Math.round(loaded(index) * 100) / 100;
       if (amount !== this.shownLoaded[index]) {
         this.shownLoaded[index] = amount;
-        slot.style.setProperty('--loaded', String(amount));
-        slot.classList.toggle('reloading', amount < 1);
+        slot.root.style.setProperty('--loaded', String(amount));
+        slot.root.classList.toggle('reloading', amount < 1);
       }
-      if (selected !== this.shownSelected) slot.classList.toggle('selected', index === selected);
+      if (selected !== this.shownSelected)
+        slot.root.classList.toggle('selected', index === selected);
     });
     this.shownSelected = selected;
   }
@@ -85,7 +141,7 @@ export class Hud {
     this.weapons.style.display = visible ? 'flex' : 'none';
   }
 
-  /** A short message under the weapons, such as SLOW MOTION, or null for none. */
+  /** A short message at the top of the screen, such as SLOW MOTION, or null for none. */
   setNotice(text: string | null): void {
     this.notice.textContent = text ?? '';
     this.notice.style.display = text === null ? 'none' : 'block';
@@ -94,17 +150,19 @@ export class Hud {
   /** The count of blocks destroyed in this world, and the best ever. */
   setScore(destroyed: number, best: number): void {
     if (destroyed !== this.shownScore) {
+      // Counting up gives the number a kick; a new world starting from nothing does not.
+      if (destroyed > this.shownScore && this.shownScore >= 0) replay(this.scoreCount, 'bump');
       this.shownScore = destroyed;
       this.scoreCount.textContent = destroyed.toLocaleString('en');
     }
     if (best !== this.shownBest) {
       this.shownBest = best;
-      this.scoreBest.textContent = `best ${best.toLocaleString('en')}`;
+      this.scoreBest.textContent = `Best ${best.toLocaleString('en')}`;
     }
   }
 
   setScoreVisible(visible: boolean): void {
-    this.score.style.display = visible ? 'block' : 'none';
+    this.score.style.display = visible ? 'flex' : 'none';
   }
 
   /** Pop up a short message. Several at once take turns. */
@@ -132,20 +190,14 @@ export class Hud {
     if (next === undefined) return;
     this.toasts.textContent = next;
     // Restart the pop-in animation even when one message follows another.
-    void this.toasts.offsetWidth;
-    this.toasts.classList.add('showing');
+    replay(this.toasts, 'showing');
     this.toastLeft = showFor;
   }
 
-  /** Lines of plain text for the controls hint. */
-  setHint(lines: string[]): void {
-    this.hint.replaceChildren(
-      ...lines.map((line) => {
-        const row = document.createElement('div');
-        row.textContent = line;
-        return row;
-      }),
-    );
+  /** The card that lists the controls: a heading, then keys and what each does. */
+  setHint(title: string, rows: readonly KeyRow[]): void {
+    this.hintTitle.textContent = title;
+    this.hintRows.replaceChildren(...keyRows(rows));
   }
 
   setHintVisible(visible: boolean): void {
@@ -180,9 +232,9 @@ export class Hud {
     this.gunMarker.classList.toggle('reloading', readiness < 1);
   }
 
-  /** Show a message over the whole screen, or pass null to clear it. */
+  /** Show a message over the whole screen, under the game's name, or pass null to clear it. */
   setLoading(message: string | null): void {
-    this.loading.textContent = message ?? '';
+    this.loadingText.textContent = message ?? '';
     this.loading.style.display = message === null ? 'none' : 'flex';
   }
 }

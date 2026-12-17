@@ -20,6 +20,8 @@ const SWEEP_INTERVAL = 15;
 const TOUCH_REACH = 1;
 /** A tank that moves further than this in one step was teleported, not driven. */
 const TELEPORT_DISTANCE = 4;
+/** Height at which the collision box of a tank that is not in play is kept: far below the world. */
+const TANK_PARKING = -1000;
 
 interface BlockCollider {
   collider: RAPIER.Collider;
@@ -61,15 +63,14 @@ export class Physics {
   /** Steps taken so far. */
   tick = 0;
   private readonly blockColliders = new Map<number, BlockCollider>();
-  private readonly tankBody: RAPIER.RigidBody;
-  private tankCollider: RAPIER.Collider | null = null;
+  /** One collision box per tank in the game; the first is the player's. */
+  private readonly tanks: { body: RAPIER.RigidBody; collider: RAPIER.Collider | null }[] = [];
   private readonly ray: RAPIER.Ray;
 
   private constructor(readonly rapier: Rapier) {
     this.world = new rapier.World({ x: 0, y: -config.physics.gravity, z: 0 });
-    this.tankBody = this.world.createRigidBody(rapier.RigidBodyDesc.kinematicPositionBased());
     this.ray = new rapier.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
-    this.rebuildTank();
+    this.tankAt(0);
   }
 
   /** Number of blocks that currently have a collision box. */
@@ -273,34 +274,61 @@ export class Physics {
     this.blockColliders.delete(key);
   }
 
-  /** Move the tank's collision box to where the tank is. */
-  setTank(
-    position: { x: number; y: number; z: number },
-    rotation: { x: number; y: number; z: number; w: number },
-  ): void {
-    const at = this.tankBody.translation();
-    const jump = Math.hypot(position.x - at.x, position.y - at.y, position.z - at.z);
-    if (jump > TELEPORT_DISTANCE) {
-      // Respawned or placed: appear there, without sweeping rubble along the way.
-      this.tankBody.setTranslation(position, true);
-      this.tankBody.setRotation(rotation, true);
-    } else {
-      this.tankBody.setNextKinematicTranslation(position);
-      this.tankBody.setNextKinematicRotation(rotation);
+  /** The collision box of a tank, made the first time it is asked for. */
+  private tankAt(index: number): RAPIER.RigidBody {
+    while (this.tanks.length <= index) {
+      const body = this.world.createRigidBody(
+        this.rapier.RigidBodyDesc.kinematicPositionBased().setTranslation(0, TANK_PARKING, 0),
+      );
+      this.tanks.push({ body, collider: this.tankCollider(body) });
     }
+    return this.tanks[index].body;
   }
 
-  /** Size the tank's collision box from the config. Call again if the tank's size changes. */
-  rebuildTank(): void {
+  private tankCollider(body: RAPIER.RigidBody): RAPIER.Collider {
     const { width, height, length } = config.tank;
     const clearance = Math.min(config.debris.tankClearance, height * 0.5);
-    if (this.tankCollider) this.world.removeCollider(this.tankCollider, true);
-    this.tankCollider = this.world.createCollider(
+    return this.world.createCollider(
       this.rapier.ColliderDesc.cuboid(width / 2, (height - clearance) / 2, length / 2)
         .setTranslation(0, clearance + (height - clearance) / 2, 0)
         .setCollisionGroups(groups(TANK, DEBRIS | PIECE)),
-      this.tankBody,
+      body,
     );
+  }
+
+  /** Move a tank's collision box to where the tank is. The player's tank is 0. */
+  setTank(
+    position: { x: number; y: number; z: number },
+    rotation: { x: number; y: number; z: number; w: number },
+    index = 0,
+  ): void {
+    const body = this.tankAt(index);
+    const at = body.translation();
+    const jump = Math.hypot(position.x - at.x, position.y - at.y, position.z - at.z);
+    if (jump > TELEPORT_DISTANCE) {
+      // Respawned or placed: appear there, without sweeping rubble along the way.
+      body.setTranslation(position, true);
+      body.setRotation(rotation, true);
+    } else {
+      body.setNextKinematicTranslation(position);
+      body.setNextKinematicRotation(rotation);
+    }
+  }
+
+  /** Take a tank's collision box out of the way, for a tank that is destroyed or has left the game. */
+  parkTank(index: number): void {
+    if (index >= this.tanks.length) return;
+    const { body } = this.tanks[index];
+    if (body.translation().y === TANK_PARKING) return;
+    body.setTranslation({ x: 0, y: TANK_PARKING, z: 0 }, true);
+  }
+
+  /** Size the tanks' collision boxes from the config. Call again if the tank's size changes. */
+  rebuildTank(): void {
+    for (const tank of this.tanks) {
+      if (tank.collider) this.world.removeCollider(tank.collider, true);
+      tank.collider = this.tankCollider(tank.body);
+    }
   }
 
   /** Advance the simulation by one fixed step. */

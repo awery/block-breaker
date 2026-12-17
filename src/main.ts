@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import { ArenaView, REPAIR_COLOR } from './arcade/arenaView';
+import { Bot } from './arcade/bot';
+import { crateAmmo } from './arcade/crates';
+import type { Kill } from './arcade/match';
+import { botLooks } from './arcade/roster';
+import { NOBODY, Round, type Fighter, type RoundHandlers } from './arcade/round';
 import { ChaseCamera, type GunHeading } from './camera/chaseCamera';
 import { FlyCamera } from './camera/flyCamera';
 import { config, weaponKeys } from './config';
@@ -24,21 +30,32 @@ import {
   lowerQuality,
   QualityProbe,
   saveSettings,
+  type GameMode,
 } from './settings';
 import { aimThroughCrosshair } from './tank/aim';
+import { AIM_HEIGHT, AimAssist, type AssistTarget } from './tank/aimAssist';
 import { traceShell, type Shell } from './tank/ballistics';
-import type { TankControls } from './tank/controller';
-import { Tank, type TurretKeys } from './tank/tank';
+import { clearIntent, createIntent } from './tank/intent';
+import { Tank } from './tank/tank';
 import { ramBlocks } from './tank/ram';
-import { Weapons, weaponConfig, weaponNames, type FlyingShell } from './tank/weapons';
+import { Weapons, weaponColors, weaponConfig, weaponNames, type FlyingShell } from './tank/weapons';
+import {
+  ArcadeHud,
+  clockText,
+  type BoardRow,
+  type FeedEntry,
+  type FeedName,
+  type RadarDot,
+} from './ui/arcadeHud';
+import type { KeyRow } from './ui/dom';
 import { DebugPanel } from './ui/debug';
 import { Hud } from './ui/hud';
-import { Menu } from './ui/menu';
+import { Menu, type ResultRow } from './ui/menu';
 import { Block, blocks } from './world/blocks';
 import { explode, type RemovedBlock } from './world/explosion';
 import { generateWorld, type GeneratedWorld } from './world/generator';
 import { seedFromText } from './world/random';
-import { hasLineOfSight, raycastVoxels, type VoxelHit } from './world/raycast';
+import { hasLineOfSight, raycastVoxels, type LineTest, type VoxelHit } from './world/raycast';
 import { WorldRenderer } from './world/worldRenderer';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game');
@@ -153,6 +170,12 @@ async function meshWorld(): Promise<void> {
 
 /** Throw the world away and build a new one from the current config. */
 async function regenerate(): Promise<void> {
+  // Asked for from the debug panel in the middle of a game: that stands still until there is something to see.
+  const wasPlaying = mode === 'playing';
+  if (wasPlaying) {
+    mode = 'paused';
+    sound.setMuted(true);
+  }
   // The debug panel changes the seed itself, not the text it was typed as.
   if (seedFromText(seedText) !== config.world.seed) {
     useSeed(String(config.world.seed));
@@ -167,13 +190,19 @@ async function regenerate(): Promise<void> {
   pendingCollapses.length = 0;
   blasts.clear();
   physics.clearBlocks();
-  weapons.reset();
+  for (const fighter of fighters) fighter.weapons.reset();
   saveBest();
   score.reset();
   hud.clearToasts();
   worldUsed = false;
   spawnTank();
+  applyGameMode();
   await meshWorld();
+  if (wasPlaying) {
+    mode = 'playing';
+    sound.setMuted(false);
+    updateOverlay();
+  }
 }
 
 // --- Tank and cameras --------------------------------------------------------
@@ -190,7 +219,15 @@ const tracers = new ShellTracers(gameScene.scene);
 const shake = new Shake();
 const sound = new Sound();
 const weapons = new Weapons();
-hud.setWeapons(weaponKeys.map((key) => weaponNames[key]));
+hud.setWeapons(
+  weaponKeys.map((key) => ({
+    key,
+    name: weaponNames[key],
+    color: weaponColors[key],
+    // A gun that is loaded again in an instant has nothing worth showing.
+    rapid: config[key].reload < 0.3,
+  })),
+);
 const tank = new Tank(gameScene.scene);
 // Browsers allow sound only once the player has clicked or pressed a key.
 window.addEventListener('pointerdown', () => sound.unlock());
@@ -201,17 +238,52 @@ const flyCamera = new FlyCamera(gameScene.camera, input, pointer);
 let flying = false;
 /** What the crosshair is on; the turret turns towards it. Null while flying or aiming with the keys. */
 let aimPoint: THREE.Vector3 | null = null;
-const controls: TankControls = { throttle: 0, steer: 0, boost: false };
-const turretKeys: TurretKeys = { turn: 0, raise: 0 };
+/**
+ * The player's tank and what goes with it. Every tank in the game is stepped
+ * from its `intent`; for this one the keys and the mouse fill that in.
+ */
+const player: Fighter = {
+  id: 0,
+  name: 'You',
+  color: config.tank.hullColor,
+  tank,
+  weapons,
+  intent: createIntent(),
+  bot: null,
+  aim: new THREE.Vector3(),
+};
+/** Every tank in the game: the player's, then in an arcade round the bots'. */
+let fighters: Fighter[] = [player];
+/** The arcade round being played, or null in free play. */
+let round: Round | null = null;
+/** How the present world is being played. */
+let gameMode: GameMode = 'free';
+const arenaView = new ArenaView(gameScene.scene);
+const arcadeHud = new ArcadeHud();
+const controls = player.intent.controls;
+const turretKeys = player.intent.aimKeys;
 /** The aim mode in effect; follows `config.controls.keyboardAim`. */
 let keyboardAim = config.controls.keyboardAim;
 /** With keyboard aim there is no click to dismiss the hint, so driving off dismisses it. */
 let hintDismissed = false;
+/** Keyboard aim: the gun follows enemies and raises itself. Follows `config.controls.aimAssist`. */
+let aimHelp = config.controls.aimAssist;
+const aimAssist = new AimAssist();
+const assistSelf = { x: 0, y: 0, z: 0, gunYaw: 0, centring: false };
+/** The other tanks, for the gun to follow: one entry each, reused from step to step. */
+const assistTargets: AssistTarget[] = [];
+/**
+ * A turning key went down since the last step: 1 for left, -1 for right. A
+ * quick tap can be over before a step sees the key held, and a tap is what
+ * moves the gun on to the next enemy.
+ */
+let aimTap = 0;
 
 function spawnTank(): void {
   const { world, spawn } = generated;
   tank.place(world, spawn.x, spawn.z, 0);
   tank.render(1);
+  aimAssist.reset();
   chaseCamera.reset(tank.group.position, tank.state.yaw);
 }
 spawnTank();
@@ -235,6 +307,8 @@ function syncAimMode(): void {
   settings.keyboardAim = keyboardAim;
   saveSettings(store, settings);
   menu.refresh();
+  // Whoever the gun followed when it was last aimed with the keys is forgotten.
+  aimAssist.reset();
   if (keyboardAim) {
     // Start from a known position: gun straight ahead. The mouse is no longer needed.
     tank.centerTurret();
@@ -244,20 +318,52 @@ function syncAimMode(): void {
   showHint();
 }
 
+/** Act on a change of `config.controls.aimAssist`, whether from the L key, a menu or the debug panel. */
+function syncAimAssist(): void {
+  if (aimHelp === config.controls.aimAssist) return;
+  aimHelp = config.controls.aimAssist;
+  settings.aimAssist = aimHelp;
+  saveSettings(store, settings);
+  menu.refresh();
+  aimAssist.reset();
+  if (mode === 'playing') hud.toast(aimHelp ? 'Aim help on' : 'Aim help off: the gun is yours');
+  showHint();
+}
+
 input.onPress('toggleFlyCamera', () => {
   // One of the debug tools: without them the key does nothing.
   if (flying || debug.isVisible) setFlying(!flying);
 });
 input.onPress('respawn', () => {
-  if (!flying) tank.respawn(generated.world, generated.spawn);
+  if (flying) return;
+  if (round) {
+    // In a round it is for getting out of a hole, not out of a fight.
+    if (!round.running || !round.isAlive(player.id) || unstickWait > 0) return;
+    unstickWait = config.arcade.unstickCooldown;
+    round.putBack(player, generated.world);
+  } else {
+    tank.respawn(generated.world, generated.spawn);
+  }
+  aimAssist.reset();
 });
 input.onPress('toggleAimMode', () => {
   config.controls.keyboardAim = !config.controls.keyboardAim;
   debug.refresh();
   syncAimMode();
 });
+input.onPress('toggleAimAssist', () => {
+  // The help is for keyboard aim: with the mouse the key does nothing.
+  if (flying || !keyboardAim) return;
+  config.controls.aimAssist = !config.controls.aimAssist;
+  debug.refresh();
+  syncAimAssist();
+});
+input.onPress('aimLeft', () => (aimTap = 1));
+input.onPress('aimRight', () => (aimTap = -1));
 input.onPress('centerTurret', () => {
-  if (!flying && keyboardAim) tank.centerTurret();
+  if (flying || !keyboardAim) return;
+  tank.centerTurret();
+  aimAssist.centre();
 });
 (['weapon1', 'weapon2', 'weapon3', 'weapon4', 'weapon5'] as const).forEach((action, index) => {
   input.onPress(action, () => {
@@ -265,6 +371,8 @@ input.onPress('centerTurret', () => {
   });
 });
 input.onPress('slowMotion', () => {
+  // Not while others are fighting at full speed.
+  if (round) return;
   config.sim.timeScale = config.sim.timeScale === 1 ? config.sim.slowMotion : 1;
   debug.refresh();
 });
@@ -276,20 +384,28 @@ const barrelDirection = new THREE.Vector3();
 const removedBlocks: RemovedBlock[] = [];
 const blastPoint = new THREE.Vector3();
 
-/** Everything that goes with a shell leaving the gun: recoil, flash, shake and noise. */
-function shotEffects(): void {
-  const { kick } = weapons.current;
-  tank.recoil(kick);
+/**
+ * Everything that goes with a shell leaving a gun: recoil, flash, shake and
+ * noise. Another tank's gun is heard from where it is, and does not shake the view.
+ */
+function shotEffects(fighter: Fighter): void {
+  const { kick } = fighter.weapons.current;
+  const key = weaponKeys[fighter.weapons.selected];
+  fighter.tank.recoil(kick);
   blasts.muzzle(muzzle, barrelDirection, kick);
-  shake.add(config.shake.fire * kick);
-  sound.fire(weaponKeys[weapons.selected]);
+  if (fighter === player) {
+    shake.add(config.shake.fire * kick);
+    sound.fire(key);
+  } else {
+    sound.fire(key, gameScene.camera.position.distanceTo(muzzle));
+  }
 }
 
-/** Fire the selected weapon if it is loaded. */
-function fire(): void {
-  tank.getMuzzlePosition(muzzle);
-  tank.getBarrelDirection(barrelDirection);
-  const fired = weapons.fire(
+/** Fire a tank's selected weapon if it is loaded: the player's, unless another is given. */
+function fire(fighter: Fighter = player): void {
+  fighter.tank.getMuzzlePosition(muzzle);
+  fighter.tank.getBarrelDirection(barrelDirection);
+  const fired = fighter.weapons.fire(
     muzzle.x,
     muzzle.y,
     muzzle.z,
@@ -297,15 +413,15 @@ function fire(): void {
     barrelDirection.y,
     barrelDirection.z,
   );
-  if (fired) shotEffects();
+  if (fired) shotEffects(fighter);
 }
 
 /** Send off the shells of a burst that are due this step, from wherever the gun now points. */
-function continueBurst(stepSeconds: number): void {
-  for (let due = weapons.burstShots(stepSeconds); due > 0; due--) {
-    tank.getMuzzlePosition(muzzle);
-    tank.getBarrelDirection(barrelDirection);
-    weapons.launch(
+function continueBurst(fighter: Fighter, stepSeconds: number): void {
+  for (let due = fighter.weapons.burstShots(stepSeconds); due > 0; due--) {
+    fighter.tank.getMuzzlePosition(muzzle);
+    fighter.tank.getBarrelDirection(barrelDirection);
+    fighter.weapons.launch(
       muzzle.x,
       muzzle.y,
       muzzle.z,
@@ -313,14 +429,19 @@ function continueBurst(stepSeconds: number): void {
       barrelDirection.y,
       barrelDirection.z,
     );
-    shotEffects();
+    shotEffects(fighter);
   }
 }
 
-/** Switch to a weapon, by its place in the row: 0 is the cannon. */
-function selectWeapon(index: number): void {
-  weapons.select(index);
-  tank.weapon = weapons.current;
+/**
+ * Switch a tank to a weapon, by its place in the row: 0 is the cannon. The
+ * player's tank, unless another is given. A weapon with no shots left stays put away.
+ */
+function selectWeapon(index: number, fighter: Fighter = player): void {
+  if (fighter.weapons.ammo[index] <= 0) return;
+  fighter.weapons.select(index);
+  fighter.tank.weapon = fighter.weapons.current;
+  fighter.intent.weapon = fighter.weapons.selected;
 }
 
 /**
@@ -335,14 +456,27 @@ function noteBlastTime(start: number): void {
   slowestBlastMs = Math.max(slowestBlastMs, lastBlastMs);
 }
 
-/** Add to the count of blocks destroyed, and pop up a message for any round number it passes. */
-function countDestroyed(blockCount: number): void {
+/**
+ * Add to the count of blocks destroyed, and pop up a message for any round
+ * number it passes. In an arcade round the blocks go to the tank that broke
+ * them instead, to settle a tie on kills; `owner` is that tank, or `NOBODY`.
+ */
+function countDestroyed(blockCount: number, owner: number): void {
+  if (round) {
+    if (owner !== NOBODY) round.match.addBlocks(owner, blockCount);
+    return;
+  }
   for (const message of score.add(blockCount)) hud.toast(message);
 }
 
+/** Whose doing it is when something comes loose: set before the world is asked what now hangs in the air. */
+let fallOwner = NOBODY;
+
 // What comes loose counts as destroyed too, and a big fall gets a message of its own.
 wreckage.onFall = (cluster) => {
-  countDestroyed(cluster.count);
+  countDestroyed(cluster.count, fallOwner);
+  // In a round, only for what the player brought down.
+  if (round && fallOwner !== player.id) return;
   const message = score.fall(cluster);
   if (message) hud.toast(message);
 };
@@ -353,6 +487,8 @@ interface PendingCollapse {
   x: number;
   y: number;
   z: number;
+  /** The tank whose blast it was, or `NOBODY`. */
+  owner: number;
 }
 
 const pendingCollapses: PendingCollapse[] = [];
@@ -360,9 +496,16 @@ const pendingCollapses: PendingCollapse[] = [];
 /**
  * Take blocks out of the world with a blast. What that leaves hanging comes
  * down on the next step, see `settleCollapses`. Returns the number of blocks
- * destroyed.
+ * destroyed. `owner` is the tank to credit with them in an arcade round.
  */
-function breakBlocks(x: number, y: number, z: number, radius: number, power: number): number {
+function breakBlocks(
+  x: number,
+  y: number,
+  z: number,
+  radius: number,
+  power: number,
+  owner = NOBODY,
+): number {
   const start = performance.now();
   const { world } = generated;
   removedBlocks.length = 0;
@@ -376,8 +519,10 @@ function breakBlocks(x: number, y: number, z: number, radius: number, power: num
   );
   // Anything loose that was resting on these blocks must fall now, not when it next looks.
   for (const block of removedBlocks) physics.forgetBlock(world, block.x, block.y, block.z);
-  if (removedBlocks.length > 0) pendingCollapses.push({ blocks: removedBlocks.slice(), x, y, z });
-  countDestroyed(removedBlocks.length);
+  if (removedBlocks.length > 0) {
+    pendingCollapses.push({ blocks: removedBlocks.slice(), x, y, z, owner });
+  }
+  countDestroyed(removedBlocks.length, owner);
   noteBlastTime(start);
   return removedBlocks.length;
 }
@@ -395,24 +540,38 @@ function settleCollapses(): void {
       pendingCollapses.splice(0, done);
       return;
     }
-    const { blocks: gone, x, y, z } = pendingCollapses[done];
+    const { blocks: gone, x, y, z, owner } = pendingCollapses[done];
     const began = performance.now();
+    fallOwner = owner;
     wreckage.collapse(generated.world, gone, x, y, z);
     noteBlastTime(began);
   }
   pendingCollapses.length = 0;
 }
 
-/** Blow a hole in the world at a point, with rubble, fire, smoke, shake and noise. */
-function detonate(x: number, y: number, z: number, radius: number, power: number): void {
+/**
+ * Blow a hole in the world at a point, with rubble, fire, smoke, shake and
+ * noise. When it is a shell going off, `owner` is the tank that fired it and
+ * `weapon` what it fired: in an arcade round the blast then hurts the tanks it reaches.
+ */
+function detonate(
+  x: number,
+  y: number,
+  z: number,
+  radius: number,
+  power: number,
+  owner = NOBODY,
+  weapon = -1,
+): void {
   wreckage.blast(x, y, z, radius, power);
-  breakBlocks(x, y, z, radius, power);
+  breakBlocks(x, y, z, radius, power, owner);
   debris.burst(removedBlocks, x, y, z);
   blasts.explosion(x, y, z, radius);
   blasts.shards(removedBlocks, Block.Glass, blocks[Block.Glass].debrisColor, x, y, z);
   const distance = gameScene.camera.position.distanceTo(blastPoint.set(x, y, z));
   shake.addExplosion(distance, radius);
   sound.explosion(distance, radius);
+  if (weapon >= 0) round?.blast(x, y, z, radius, weapon, owner);
 }
 
 const dustColor = new THREE.Color();
@@ -440,19 +599,24 @@ function punch(at: THREE.Vector3): void {
 
 const rammed: RemovedBlock[] = [];
 
-/** The tank has smashed through some blocks: throw them ahead of it and bring down what they held up. */
-function onRam(): void {
+/** A tank has smashed through some blocks: throw them ahead of it and bring down what they held up. */
+function onRam(fighter: Fighter): void {
   const { world } = generated;
-  const { state } = tank;
+  const { state } = fighter.tank;
   for (const block of rammed) physics.forgetBlock(world, block.x, block.y, block.z);
   // Thrown from the middle of the tank, so the pieces fly on the way it is going.
   const middle = state.y + config.tank.height / 2;
   debris.burst(rammed, state.x, middle, state.z);
   blasts.shards(rammed, Block.Glass, blocks[Block.Glass].debrisColor, state.x, middle, state.z);
+  fallOwner = fighter.id;
   wreckage.collapse(world, rammed, state.x, middle, state.z);
-  countDestroyed(rammed.length);
-  shake.add(config.ram.shake);
-  sound.crunch(0);
+  countDestroyed(rammed.length, fighter.id);
+  if (fighter === player) {
+    shake.add(config.ram.shake);
+    sound.crunch(0);
+  } else {
+    sound.crunch(gameScene.camera.position.distanceTo(blastPoint.set(state.x, middle, state.z)));
+  }
 }
 
 const shellFrom = new THREE.Vector3();
@@ -476,6 +640,14 @@ function meetsWreckage(shell: FlyingShell): boolean {
   return true;
 }
 
+/** Has a shell met something that is not a block on its way this step: a falling piece, or in a round a tank? */
+function meetsSomething(shell: FlyingShell): boolean {
+  // Both are asked, in turn: each moves the shell back to what it met, so the nearer of the two is what it hits.
+  const piece = meetsWreckage(shell);
+  const struck = round ? round.shellHitsTank(shell) : false;
+  return piece || struck;
+}
+
 /**
  * A shell has hit something: it goes off a little way in, along its line of
  * flight. `hit` is the block it struck, when it was a block of the world.
@@ -490,6 +662,8 @@ function onShellImpact(shell: FlyingShell, hit?: VoxelHit): void {
     shell.z + shell.velocityZ * dig,
     weapon.radius,
     weapon.power,
+    shell.owner,
+    shell.weapon,
   );
   // Metal that outlasts the shot throws sparks and rings.
   if (hit?.block === Block.Metal && generated.world.getBlock(hit.x, hit.y, hit.z) === Block.Metal) {
@@ -545,38 +719,60 @@ let keyLabel: KeyLabels | null = null;
 function showHint(): void {
   const key = keyLabel;
   if (!key) return;
-  const move = `${key('forward')} ${key('left')} ${key('back')} ${key('right')}`;
-  const drive = `${move} drive · ${key('boost')} boost · ${key('respawn')} respawn`;
-  const arrows = `${key('aimLeft')} ${key('aimRight')} ${key('aimUp')} ${key('aimDown')}`;
-  let lines: string[];
-  const pauseKeys = `Esc or ${key('pause', 1)} pauses`;
+  const drive = [key('forward'), key('left'), key('back'), key('right')];
+  const sides = [key('aimLeft'), key('aimRight')];
+  const rows: KeyRow[] = [];
+  let title = 'Free camera';
   if (flying) {
-    lines = [
-      'Free camera · click to look around · Esc releases the mouse',
-      `${move} fly · ${key('up')} up · ${key('down')} down · ${key('fast')} faster`,
-      `Left click removes a block · Right click places a brick · ${key('toggleFlyCamera')} back to the tank`,
-    ];
-  } else if (keyboardAim) {
-    lines = [
-      `Keyboard aim · ${key('toggleAimMode')} switches to mouse aim`,
-      drive,
-      `${arrows} turn the turret and raise the gun · ${key('centerTurret')} centres it · ${key('fire')} fires`,
-      `1–5 weapons · ${key('slowMotion')} slow motion · wheel zooms · ${pauseKeys}`,
-    ];
+    rows.push(
+      [['Click'], 'Look around'],
+      [drive, 'Fly'],
+      [[key('up'), key('down')], 'Up and down'],
+      [[key('fast')], 'Faster'],
+      [['Left click'], 'Remove a block'],
+      [['Right click'], 'Place a brick'],
+      [[key('toggleFlyCamera')], 'Back to the tank'],
+      [['Esc'], 'Let go of the mouse'],
+    );
   } else {
-    lines = [
-      `Click to aim with the mouse · ${key('toggleAimMode')} switches to keyboard aim`,
-      `${drive} · Left click or ${key('fire')} fires`,
-      `1–5 weapons · ${key('slowMotion')} slow motion · wheel zooms · hold right click to zoom the aim`,
-      pauseKeys,
-    ];
-  }
-  if (debug.isVisible && !flying) {
-    lines.push(`${key('toggleFlyCamera')} free camera · F3 hides the debug tools`);
+    title = keyboardAim ? 'Keyboard aim' : 'Mouse aim';
+    if (!keyboardAim) rows.push([['Click'], 'Aim with the mouse']);
+    rows.push([drive, 'Drive'], [[key('boost')], 'Boost']);
+    if (!keyboardAim) {
+      rows.push(
+        [['Left click', key('fire')], 'Fire'],
+        [['Right click'], 'Zoom the aim'],
+        [['Wheel'], 'Camera nearer or further'],
+      );
+    } else {
+      if (aimHelp) {
+        rows.push([sides, round ? 'Next enemy · hold to turn the turret' : 'Turn the turret']);
+      } else {
+        rows.push([[...sides, key('aimUp'), key('aimDown')], 'Turn the turret, raise the gun']);
+      }
+      rows.push(
+        [[key('fire')], 'Fire'],
+        [[key('centerTurret')], 'Centre the turret'],
+        [[key('toggleAimAssist')], aimHelp ? 'Aim help off' : 'Aim help on'],
+      );
+    }
+    if (round) {
+      rows.push([['1', '2'], 'Cannon, machine gun'], [['3', '4', '5'], 'Weapons from crates']);
+    } else {
+      rows.push([['1', '2', '3', '4', '5'], 'Weapons'], [[key('slowMotion')], 'Slow motion']);
+    }
+    rows.push(
+      [[key('respawn')], round ? 'Out of a hole' : 'Back on open ground'],
+      [[key('toggleAimMode')], keyboardAim ? 'Switch to mouse aim' : 'Switch to keyboard aim'],
+      [['Esc', key('pause', 1)], 'Pause'],
+    );
+    if (debug.isVisible) {
+      rows.push([[key('toggleFlyCamera')], 'Free camera'], [['F3'], 'Hide the debug tools']);
+    }
   }
   // Browsers that cannot report the layout show QWERTY names; keys go by position.
-  if (!key.exact) lines.push('On AZERTY the driving keys are Z Q S D');
-  hud.setHint(lines);
+  if (!key.exact) rows.push([[], 'On AZERTY the driving keys are Z Q S D']);
+  hud.setHint(title, rows);
   updateOverlay();
 }
 
@@ -611,34 +807,61 @@ let mode: 'start' | 'playing' | 'paused' = 'paused';
 let worldUsed = false;
 
 /** The keys and what they do, as printed on this keyboard, for the start screen. */
-function controlList(withKeys: boolean): [string, string][] {
+function controlList(withKeys: boolean): KeyRow[] {
   const key = keyLabel;
   if (!key) return [];
-  const rows: [string, string][] = [
-    [`${key('forward')} ${key('left')} ${key('back')} ${key('right')}`, 'Drive and turn'],
-    [key('boost'), 'Boost: ram through walls at speed'],
+  const rows: KeyRow[] = [
+    [[key('forward'), key('left'), key('back'), key('right')], 'Drive and turn'],
+    [[key('boost')], 'Boost: ram through walls at speed'],
   ];
   if (withKeys) {
+    const helped = settings.aimAssist;
+    const picks = helped && settings.mode === 'arcade';
     rows.push(
-      [`${key('aimLeft')} ${key('aimRight')}`, 'Turn the turret'],
-      [`${key('aimUp')} ${key('aimDown')}`, 'Raise and lower the gun'],
-      [key('centerTurret'), 'Centre the turret'],
-      [key('fire'), 'Fire (hold to keep firing)'],
+      [
+        [key('aimLeft'), key('aimRight')],
+        picks
+          ? 'Tap: the gun follows the next enemy that way. Hold: turn the turret'
+          : 'Turn the turret',
+      ],
+      [
+        [key('aimUp'), key('aimDown')],
+        helped
+          ? 'Raise and lower the gun by hand: it sets itself otherwise'
+          : 'Raise and lower the gun',
+      ],
+      [[key('centerTurret')], 'Centre the turret'],
+      [
+        [key('toggleAimAssist')],
+        helped ? 'Aim help off: the gun is all yours' : 'Aim help on: the gun follows enemies',
+      ],
+      [[key('fire')], 'Fire (hold to keep firing)'],
     );
   } else {
     rows.push(
-      ['Mouse', 'Aim'],
-      [`Left click / ${key('fire')}`, 'Fire (hold to keep firing)'],
-      ['Right click', 'Hold to zoom the aim'],
+      [['Mouse'], 'Aim'],
+      [['Left click', key('fire')], 'Fire (hold to keep firing)'],
+      [['Right click'], 'Hold to zoom the aim'],
+    );
+  }
+  if (settings.mode === 'arcade') {
+    rows.push(
+      [['1', '2'], 'Cannon, machine gun'],
+      [['3', '4', '5'], 'Mortar, rockets, mega bomb: found in crates'],
+      [['Wheel'], 'Camera nearer or further'],
+      [[key('respawn')], 'Out of a hole, onto open ground'],
+    );
+  } else {
+    rows.push(
+      [['1', '2', '3', '4', '5'], 'Cannon, machine gun, mortar, rockets, mega bomb'],
+      [['Wheel'], 'Camera nearer or further'],
+      [[key('slowMotion')], 'Slow motion'],
+      [[key('respawn')], 'Put the tank back on its tracks'],
     );
   }
   rows.push(
-    ['1 2 3 4 5', 'Cannon, machine gun, mortar, rockets, mega bomb'],
-    ['Mouse wheel', 'Camera nearer or further'],
-    [key('slowMotion'), 'Slow motion'],
-    [key('respawn'), 'Put the tank back on its tracks'],
-    [key('toggleAimMode'), withKeys ? 'Switch to mouse aim' : 'Switch to keyboard aim'],
-    [`Esc / ${key('pause', 1)}`, 'Pause'],
+    [[key('toggleAimMode')], withKeys ? 'Switch to mouse aim' : 'Switch to keyboard aim'],
+    [['Esc', key('pause', 1)], 'Pause'],
   );
   return rows;
 }
@@ -662,6 +885,9 @@ function showStartScreen(): void {
   mode = 'start';
   stopForMenu();
   if (flying) setFlying(false);
+  // A round that was under way is over; what it did to the world stays until the next game.
+  gameMode = 'free';
+  endRound();
   menu.showStart(seedText);
 }
 
@@ -669,7 +895,17 @@ function pause(): void {
   if (mode !== 'playing') return;
   mode = 'paused';
   stopForMenu();
-  menu.showPause(seedText, score.destroyed, score.best);
+  menu.showPause(seedText, standingText(), round !== null);
+}
+
+/** How the game stands, in a line for the pause menu. */
+function standingText(): string {
+  const count = (blockCount: number) => blockCount.toLocaleString('en');
+  if (!round) return `${count(score.destroyed)} blocks destroyed · best ${count(score.best)}`;
+  const ranking = round.match.ranking();
+  const place = ranking.findIndex((standing) => standing.id === player.id) + 1;
+  const { kills } = round.match.players[player.id];
+  return `${clockText(round.match.timeLeft)} left · ${kills} ${kills === 1 ? 'kill' : 'kills'} · place ${place} of ${ranking.length}`;
 }
 
 /** Close the menus and play. */
@@ -689,18 +925,340 @@ function play(): void {
   showHint();
 }
 
-/** Build the world for a seed, unless it is the untouched one already there, then play in it. */
-async function playSeed(text: string, always: boolean): Promise<void> {
+/**
+ * Build the world for a seed, unless it is the untouched one already there,
+ * then play in it: free play or an arcade round, as the settings say unless
+ * `playAs` does.
+ */
+async function playSeed(text: string, always: boolean, playAs = settings.mode): Promise<void> {
   const before = config.world.seed;
   useSeed(text);
+  gameMode = playAs;
   if (always || worldUsed || config.world.seed !== before) {
     // Capture the mouse now, while the click or key press that asked for this still counts.
     if (!keyboardAim) pointer.capture();
     menu.hide();
     mode = 'paused';
     await regenerate();
+  } else {
+    applyGameMode();
   }
   play();
+}
+
+// --- Arcade round ----------------------------------------------------------------
+
+/** Seconds before the respawn key works again in a round. */
+let unstickWait = 0;
+/** Set when the clock runs out; the results go up once the step that noticed is over. */
+let roundFinished = false;
+/** Tanks destroyed on this step, to blow up once the step's own blasts are done with. */
+const wrecks: number[] = [];
+/** What last destroyed the player, for the message while they wait to come back. */
+let destroyedBy = '';
+/** Seconds left of the "GO!" at the start of a round, and the last second of the countdown that was sounded. */
+let goLeft = 0;
+let countdownShown = 0;
+/** Seconds until the scoreboard is next brought up to date. */
+let boardWait = 0;
+
+/** A line for the list of who destroyed whom. */
+function describeKill(kill: Kill): FeedEntry {
+  const named = (id: number): FeedName => ({
+    name: id === player.id ? 'You' : fighters[id].name,
+    color: fighters[id].color,
+  });
+  const victim = named(kill.victim);
+  if (kill.killer === null) return { killer: null, victim, note: 'left the arena' };
+  if (kill.killer === kill.victim) {
+    const note = kill.victim === player.id ? 'blew yourself up' : 'blew itself up';
+    return { killer: null, victim, note };
+  }
+  return { killer: named(kill.killer), victim, note: '' };
+}
+
+const roundHandlers: RoundHandlers = {
+  started() {
+    goLeft = 1;
+    sound.chime();
+  },
+  finished() {
+    roundFinished = true;
+  },
+  hurt(victim, amount, attacker) {
+    if (victim === player) {
+      // Where the tank that fired is: the red glow shows the way. The player's own blast has none.
+      arcadeHud.flashHurt(attacker === player.id ? null : fighters[attacker].tank.state);
+      shake.add(Math.min(0.5, amount / config.arcade.health));
+    } else if (attacker === player.id) {
+      // The ring of a hit on armour tells the player a shot went home.
+      sound.ricochet(0);
+    }
+  },
+  killed(kill) {
+    wrecks.push(kill.victim);
+    const mine = kill.victim === player.id || kill.killer === player.id;
+    arcadeHud.feed(describeKill(kill), config.arcade.feedSeconds, mine);
+    if (kill.victim === player.id) {
+      if (kill.killer === null) destroyedBy = 'by the edge of the arena';
+      else if (kill.killer === player.id) destroyedBy = 'by your own blast';
+      else destroyedBy = `by ${fighters[kill.killer].name}`;
+    } else if (kill.killer === player.id) {
+      hud.toast(`${fighters[kill.victim].name} destroyed!`);
+    }
+  },
+  revived(fighter) {
+    fighter.tank.render(1);
+    // As near or as far as the player has set it.
+    if (fighter === player) chaseCamera.reset(tank.group.position, tank.state.yaw, true);
+  },
+  collected(fighter, crate) {
+    if (fighter !== player) return;
+    sound.chime();
+    hud.toast(`${weaponNames[weaponKeys[crate.weapon]]} ×${crateAmmo(crate.weapon)}`);
+  },
+  repaired(fighter, amount) {
+    if (fighter !== player) return;
+    sound.chime();
+    arcadeHud.flashHeal();
+    hud.toast(`+${Math.round(amount)} health`);
+  },
+};
+
+/** Start an arcade round in the present world: bring in the bots and put everyone at their places. */
+function beginRound(): void {
+  const arena = {
+    ...generated.spawn,
+    radius: config.arcade.arenaRadius,
+  };
+  const bots = botLooks.slice(0, settings.bots).map((look, index): Fighter => ({
+    id: index + 1,
+    name: look.name,
+    color: look.colors.hullColor,
+    tank: new Tank(gameScene.scene, look.colors),
+    weapons: new Weapons(),
+    intent: createIntent(),
+    bot: new Bot(settings.difficulty),
+    aim: new THREE.Vector3(),
+  }));
+  fighters = [player, ...bots];
+  round = new Round(fighters, settings.roundMinutes * 60, arena, roundHandlers);
+  round.begin(generated.world);
+  for (const fighter of fighters) fighter.tank.render(1);
+  chaseCamera.reset(tank.group.position, tank.state.yaw);
+  arenaView.show(arena);
+  arcadeHud.reset();
+  // A round is always fought at full speed.
+  config.sim.timeScale = 1;
+  debug.refresh();
+  unstickWait = 0;
+  roundFinished = false;
+  wrecks.length = 0;
+  goLeft = 0;
+  countdownShown = 0;
+  boardWait = 0;
+}
+
+/** Leave the arcade round, if there is one: the bots go, and the player has every weapon again. */
+function endRound(): void {
+  if (!round) return;
+  for (const fighter of fighters) {
+    if (fighter === player) continue;
+    fighter.tank.dispose();
+    physics.parkTank(fighter.id);
+  }
+  fighters = [player];
+  round = null;
+  roundFinished = false;
+  wrecks.length = 0;
+  Round.freeWeapons(player);
+  tank.group.visible = true;
+  arenaView.show(null);
+  arcadeHud.setVisible(false);
+  arcadeHud.hideLabelsFrom(0);
+  showHint();
+}
+
+/** Set the world up for the way it is to be played: with a round, or without. */
+function applyGameMode(): void {
+  endRound();
+  if (gameMode === 'arcade') beginRound();
+  showHint();
+}
+
+/** Time is up: stop the game and show how everyone did. */
+function showResults(): void {
+  roundFinished = false;
+  if (!round) return;
+  mode = 'paused';
+  stopForMenu();
+  const leader = round.match.leader();
+  let headline = 'A draw!';
+  if (leader) headline = leader.id === player.id ? 'You win!' : `${leader.name} wins`;
+  const rows = round.match.ranking().map((standing): ResultRow => ({
+    name: standing.name,
+    color: fighters[standing.id].color,
+    kills: standing.kills,
+    deaths: standing.deaths,
+    blocks: standing.blocks,
+    you: standing.id === player.id,
+    winner: standing === leader,
+  }));
+  const note = `${settings.roundMinutes} minute round · ${settings.bots} opponents · ${settings.difficulty} difficulty`;
+  menu.showResults(headline, note, rows);
+}
+
+const labelPoint = new THREE.Vector3();
+const radarDots: RadarDot[] = [];
+/** Height above a tank's underside at which its name is shown. */
+const LABEL_HEIGHT = 4.4;
+/** The corners round a tank the gun follows: how far above its underside their middle is, and their size in blocks. */
+const LOCK_HEIGHT = 1.5;
+const LOCK_SIZE = 7;
+/** The corners brighten once the gun is within this many radians of the tank it follows. */
+const LOCK_ON_TARGET = (2.5 * Math.PI) / 180;
+
+/** Bring what the arcade mode shows on screen up to date. Call every frame, after the camera is placed. */
+function updateArcadeHud(frameSeconds: number, show: boolean): void {
+  arcadeHud.setVisible(show && round !== null);
+  if (!round || !show) return;
+  const { match, arena } = round;
+  const a = config.arcade;
+  const me = match.players[player.id];
+  arcadeHud.setTime(match.timeLeft);
+  arcadeHud.setHealth(me.health / a.health, round.isShielded(player.id));
+  // What points at places in the world turns with the view: what is ahead on screen is at the top.
+  const { camera } = gameScene;
+  camera.getWorldDirection(lookDirection);
+  const flat = Math.hypot(lookDirection.x, lookDirection.z) || 1;
+  const aheadX = lookDirection.x / flat;
+  const aheadZ = lookDirection.z / flat;
+  const { state } = tank;
+  arcadeHud.update(frameSeconds, state.x, state.z, aheadX, aheadZ);
+
+  boardWait -= frameSeconds;
+  if (boardWait <= 0) {
+    boardWait = 0.2;
+    arcadeHud.setBoard(
+      match.ranking().map((standing): BoardRow => ({
+        name: standing.name,
+        color: fighters[standing.id].color,
+        kills: standing.kills,
+        blocks: standing.blocks,
+        you: standing.id === player.id,
+        alive: standing.alive,
+      })),
+    );
+  }
+
+  // One line of large text at a time: the most pressing first.
+  goLeft = Math.max(0, goLeft - frameSeconds);
+  const outside = match.outsideCountdown(player.id);
+  if (match.phase === 'countdown') {
+    const second = Math.ceil(match.countdownLeft);
+    if (second !== countdownShown) {
+      countdownShown = second;
+      sound.beep();
+    }
+    arcadeHud.setBanner(String(second), 'Most kills wins. Stay inside the ring.', 'count');
+  } else if (match.phase === 'running' && !me.alive) {
+    arcadeHud.setBanner(
+      'Destroyed',
+      `${destroyedBy} · back in ${Math.ceil(me.respawnLeft)}`,
+      'down',
+    );
+  } else if (match.phase === 'running' && outside !== null) {
+    arcadeHud.setBanner(
+      'Outside the arena',
+      outside > 0 ? `Turn back: ${Math.ceil(outside)}` : 'Turn back: taking damage',
+    );
+  } else if (goLeft > 0) {
+    arcadeHud.setBanner('GO!', '', 'go');
+  } else {
+    arcadeHud.setBanner(null);
+  }
+
+  // A name and a health bar over every other tank that is in view.
+  camera.updateMatrixWorld();
+  let label = 0;
+  for (const fighter of fighters) {
+    if (fighter === player) continue;
+    const index = label++;
+    if (!round.isAlive(fighter.id)) {
+      arcadeHud.setLabel(index, null);
+      continue;
+    }
+    labelPoint.copy(fighter.tank.group.position);
+    labelPoint.y += LABEL_HEIGHT;
+    labelPoint.project(camera);
+    const inView = labelPoint.z < 1 && Math.abs(labelPoint.x) <= 1 && Math.abs(labelPoint.y) <= 1;
+    arcadeHud.setLabel(
+      index,
+      inView ? { x: (labelPoint.x + 1) / 2, y: (1 - labelPoint.y) / 2 } : null,
+      fighter.name,
+      fighter.color,
+      match.players[fighter.id].health / a.health,
+    );
+  }
+  arcadeHud.hideLabelsFrom(label);
+
+  // Corners round the tank the gun is following.
+  const followed =
+    keyboardAim && aimHelp && aimAssist.locked >= 0 ? fighters[aimAssist.locked] : null;
+  if (followed && round.isAlive(followed.id)) {
+    const middle = followed.tank.group.position;
+    labelPoint.set(middle.x, middle.y + LOCK_HEIGHT, middle.z);
+    const distance = labelPoint.distanceTo(camera.position);
+    labelPoint.project(camera);
+    const inView = labelPoint.z < 1 && Math.abs(labelPoint.x) <= 1 && Math.abs(labelPoint.y) <= 1;
+    // Pixels a block covers at that distance.
+    const scale =
+      window.innerHeight / (2 * Math.tan((camera.fov * Math.PI) / 360) * Math.max(1, distance));
+    arcadeHud.setLock(
+      inView ? { x: (labelPoint.x + 1) / 2, y: (1 - labelPoint.y) / 2 } : null,
+      THREE.MathUtils.clamp(LOCK_SIZE * scale, 30, 260),
+      tank.aimOff < LOCK_ON_TARGET,
+    );
+  } else {
+    arcadeHud.setLock(null);
+  }
+
+  // The radar turns with the view too.
+  radarDots.length = 0;
+  const dot = (x: number, z: number, color: string, kind: RadarDot['kind']): void => {
+    const dx = x - state.x;
+    const dz = z - state.z;
+    radarDots.push({
+      right: dz * aheadX - dx * aheadZ,
+      ahead: dx * aheadX + dz * aheadZ,
+      color,
+      kind,
+    });
+  };
+  for (const crate of round.crates.crates) {
+    dot(crate.x, crate.z, weaponColors[weaponKeys[crate.weapon]], 'crate');
+  }
+  for (const fighter of fighters) {
+    if (fighter === player || !round.isAlive(fighter.id)) continue;
+    dot(fighter.tank.state.x, fighter.tank.state.z, fighter.color, 'tank');
+  }
+  // Last, so they are drawn over everything else.
+  for (const repair of round.repairs.repairs) dot(repair.x, repair.z, REPAIR_COLOR, 'repair');
+  const centreX = arena.x - state.x;
+  const centreZ = arena.z - state.z;
+  const sin = Math.sin(state.yaw);
+  const cos = Math.cos(state.yaw);
+  arcadeHud.drawRadar(
+    frameSeconds,
+    a.radarRange,
+    radarDots,
+    {
+      right: centreZ * aheadX - centreX * aheadZ,
+      ahead: centreX * aheadX + centreZ * aheadZ,
+      radius: arena.radius,
+    },
+    Math.atan2(cos * aheadX - sin * aheadZ, sin * aheadX + cos * aheadZ),
+  );
 }
 
 /** `settings.debug` as last acted on. The tools can be open without it, through ?debug. */
@@ -724,13 +1282,16 @@ function settingsChanged(): void {
   gameScene.applyConfig();
   debug.refresh();
   syncAimMode();
+  syncAimAssist();
   if (settings.debug !== debugSetting) chooseDebug(settings.debug);
 }
 
 const menu = new Menu(settings, shippedSettings, {
   play: (seed) => void playSeed(seed, false),
   resume: play,
-  newWorld: (seed) => void playSeed(seed, true),
+  // Both carry on with what is being played, which ?debug may have started without asking the settings.
+  newWorld: (seed) => void playSeed(seed, true, gameMode),
+  again: () => void playSeed(seedText, true, gameMode),
   toTitle: showStartScreen,
   settingsChanged,
   controls: controlList,
@@ -749,11 +1310,15 @@ const predicted: Shell = { x: 0, y: 0, z: 0, velocityX: 0, velocityY: 0, velocit
 const sightline = new THREE.Vector3();
 const toTank = new THREE.Vector3();
 
+/** Where a line meets another tank, for aiming at them. Outside a round there are none. */
+const otherTankOnLine: LineTest = (fromX, fromY, fromZ, toX, toY, toZ) =>
+  round ? round.tankOnLine(fromX, fromY, fromZ, toX, toY, toZ, player.id) : null;
+
 /** What the gun should be laid on for the shot to go where the crosshair is. */
 function crosshairAim(tankPosition: THREE.Vector3): THREE.Vector3 {
   const { world } = generated;
   const { camera } = gameScene;
-  const point = chaseCamera.getAimPoint(world, tankPosition);
+  const point = chaseCamera.getAimPoint(world, tankPosition, otherTankOnLine);
   camera.getWorldDirection(sightline);
   const tankDepth = sightline.dot(toTank.copy(tankPosition).sub(camera.position));
   return aimThroughCrosshair(
@@ -788,7 +1353,15 @@ function updateGunMarker(): void {
   predicted.velocityX = barrelDirection.x * c.shellSpeed;
   predicted.velocityY = barrelDirection.y * c.shellSpeed;
   predicted.velocityZ = barrelDirection.z * c.shellSpeed;
-  if (!traceShell(generated.world, predicted, c.shellGravity, PREDICTION_STEP, c.maxFlightTime)) {
+  const lands = traceShell(
+    generated.world,
+    predicted,
+    c.shellGravity,
+    PREDICTION_STEP,
+    c.maxFlightTime,
+    otherTankOnLine,
+  );
+  if (!lands) {
     hud.setGunMarker(null);
     return;
   }
@@ -819,13 +1392,14 @@ function updateGunMarker(): void {
 debug.onChange(() => {
   gameScene.applyConfig();
   syncAimMode();
+  syncAimAssist();
 });
 debug.onFinishChange((change) => {
   // Colours and shading are baked into the chunk meshes.
   const isBlock = (blocks as object[]).includes(change.object);
   if (change.object === config.mesh || isBlock) worldRenderer.remeshAll();
   // The tank's size and colours are baked into its model and its collision box.
-  if (change.object === config.tank) tank.rebuildModel();
+  if (change.object === config.tank) for (const fighter of fighters) fighter.tank.rebuildModel();
   if (change.object === config.tank || change.object === config.debris) physics.rebuildTank();
 });
 debug.addAction('Reset to defaults', () => {
@@ -859,7 +1433,7 @@ function updateReadout(time: number): void {
     hit
       ? `looking at ${blocks[hit.block].name} (${hit.x}, ${hit.y}, ${hit.z})`
       : 'looking at nothing',
-    `rubble ${debris.count} · falling pieces ${wreckage.count} · blocks with collision ${physics.blockColliderCount} · shells ${weapons.shells.length}`,
+    `rubble ${debris.count} · falling pieces ${wreckage.count} · blocks with collision ${physics.blockColliderCount} · shells ${fighters.reduce((sum, fighter) => sum + fighter.weapons.shells.length, 0)}`,
     `explosion work: last ${lastBlastMs.toFixed(1)} ms · slowest in one step ${slowestBlastMs.toFixed(1)} ms`,
     `chunks to mesh ${worldRenderer.pendingCount} · world triangles ${worldRenderer.triangleCount.toLocaleString()}`,
     `drawn this frame: ${render.calls} calls, ${render.triangles.toLocaleString()} triangles (shadows included)`,
@@ -892,6 +1466,24 @@ Object.assign(window, {
     },
     /** Start playing in the world a seed gives: game.play('castle') */
     play: (seed = seedText) => playSeed(seed, false),
+    /** Start an arcade round: game.arcade(). Free play again: game.freePlay(). */
+    arcade(seed = seedText) {
+      settings.mode = 'arcade';
+      return playSeed(seed, true);
+    },
+    freePlay(seed = seedText) {
+      settings.mode = 'free';
+      return playSeed(seed, true);
+    },
+    /** The arcade round being played, or null, and every tank in the game. */
+    get round() {
+      return round;
+    },
+    get fighters() {
+      return fighters;
+    },
+    /** Keyboard aim's help: `locked` is the id of the tank the gun follows, or -1. */
+    aimAssist,
     pause,
     /** After changing game.settings by hand: save them and put them into effect. */
     settingsChanged,
@@ -932,42 +1524,70 @@ Object.assign(window, {
  * projectiles, explosions and what they bring down, then physics.
  */
 function update(stepSeconds: number): void {
-  if (flying) {
-    controls.throttle = controls.steer = 0;
-    controls.boost = false;
-    turretKeys.turn = turretKeys.raise = 0;
+  unstickWait = Math.max(0, unstickWait - stepSeconds);
+  const { intent } = player;
+  // In a round the player's tank answers only while the fight is on and it is in one piece.
+  const mayAct = !flying && (!round || (round.running && round.isAlive(player.id)));
+  if (!mayAct) {
+    clearIntent(intent);
+    aimAssist.reset();
   } else {
     controls.throttle = Number(input.isDown('forward')) - Number(input.isDown('back'));
     controls.steer = Number(input.isDown('left')) - Number(input.isDown('right'));
     controls.boost = input.isDown('boost');
     turretKeys.turn = Number(input.isDown('aimLeft')) - Number(input.isDown('aimRight'));
     turretKeys.raise = Number(input.isDown('aimUp')) - Number(input.isDown('aimDown'));
+    intent.elevate = false;
+    if (keyboardAim) {
+      intent.aimMode = 'keys';
+      if (aimHelp) helpAim(stepSeconds);
+    } else if (aimPoint) {
+      intent.aimMode = 'point';
+      intent.aimPoint.x = aimPoint.x;
+      intent.aimPoint.y = aimPoint.y;
+      intent.aimPoint.z = aimPoint.z;
+    } else {
+      intent.aimMode = 'none';
+    }
+    // Holding the button or key keeps firing as fast as the gun reloads.
+    intent.fire = input.isDown('fire') || pointer.isButtonDown(0);
+    // The number keys switch weapon the moment they are pressed; the intent only says what is out.
+    intent.weapon = weapons.selected;
     if (keyboardAim && !hintDismissed && (controls.throttle !== 0 || controls.steer !== 0)) {
       hintDismissed = true;
       updateOverlay();
     }
   }
-  settleCollapses();
-  const aim = flying ? null : keyboardAim ? turretKeys : aimPoint;
-  // At speed the tank goes through what it would otherwise stop against.
-  rammed.length = 0;
-  ramBlocks(generated.world, tank.state, stepSeconds, rammed);
-  if (rammed.length > 0) onRam();
-  tank.update(controls, aim, generated.world, stepSeconds);
-  tank.emitDust(particles, generated.world, stepSeconds);
+  aimTap = 0;
+  round?.think(generated.world, stepSeconds);
 
-  // Holding the button or key keeps firing as fast as the gun reloads.
-  if (!flying && (input.isDown('fire') || pointer.isButtonDown(0))) fire();
-  continueBurst(stepSeconds);
-  weapons.update(generated.world, stepSeconds, onShellImpact, meetsWreckage);
-  for (const shell of weapons.shells) {
-    for (let puffs = weaponConfig(shell.weapon).trail; puffs >= 1; puffs--) {
-      blasts.trail(shell.x, shell.y, shell.z);
+  settleCollapses();
+  for (const fighter of fighters) stepFighter(fighter, stepSeconds);
+  for (const fighter of fighters) {
+    fighter.weapons.update(generated.world, stepSeconds, onShellImpact, meetsSomething);
+    for (const shell of fighter.weapons.shells) {
+      for (let puffs = weaponConfig(shell.weapon).trail; puffs >= 1; puffs--) {
+        blasts.trail(shell.x, shell.y, shell.z);
+      }
     }
   }
+  round?.step(generated.world, stepSeconds);
+  // A destroyed tank goes up where it stood. Done here, after the blasts that destroyed it are over.
+  for (const id of wrecks) {
+    const { state } = fighters[id].tank;
+    const middle = state.y + config.tank.height / 2;
+    detonate(state.x, middle, state.z, config.arcade.wreckRadius, config.arcade.wreckPower);
+  }
+  wrecks.length = 0;
 
-  tank.getBodyPose(bodyPosition, bodyRotation);
-  physics.setTank(bodyPosition, bodyRotation);
+  for (const fighter of fighters) {
+    if (round && !round.isAlive(fighter.id)) {
+      physics.parkTank(fighter.id);
+      continue;
+    }
+    fighter.tank.getBodyPose(bodyPosition, bodyRotation);
+    physics.setTank(bodyPosition, bodyRotation, fighter.id);
+  }
   debris.beforeStep(generated.world, stepSeconds);
   wreckage.beforeStep(generated.world, stepSeconds);
   physics.step(stepSeconds);
@@ -976,6 +1596,112 @@ function update(stepSeconds: number): void {
   // Pieces that broke on landing knock blocks out of what they hit, which may bring down more.
   for (const at of wreckage.punches) punch(at);
   wreckage.punches.length = 0;
+}
+
+/** Keyboard aim: how far the camera behind the gun tips up, in radians, to keep what the gun is on in view. */
+function gunViewPitch(): number {
+  // A lobbing weapon points at the sky; the camera stays on the ground ahead.
+  if (weapons.current.lob) return 0;
+  const { intent } = player;
+  if (aimHelp && intent.aimMode === 'point') {
+    // Following a tank: towards it. The barrel's own angle also takes up the hull's tilt.
+    const { state } = tank;
+    const away = Math.hypot(intent.aimPoint.x - state.x, intent.aimPoint.z - state.z);
+    return Math.atan2(intent.aimPoint.y - AIM_HEIGHT - state.y, away);
+  }
+  // A barrel that sets itself is keeping level over the bumps: the view stays level with it.
+  if (intent.elevate) return 0;
+  return tank.barrelPitch;
+}
+
+/**
+ * Keyboard aim with the help on: the gun follows an enemy near its line, and
+ * with none it raises itself for whatever it points at. Fills in the player's
+ * intent from the aiming keys.
+ */
+function helpAim(stepSeconds: number): void {
+  const { intent } = player;
+  const { state } = tank;
+  assistSelf.x = state.x;
+  assistSelf.y = state.y;
+  assistSelf.z = state.z;
+  assistSelf.gunYaw = state.yaw + tank.turretYaw;
+  assistSelf.centring = tank.isCentering;
+  // Only a round has anyone to follow.
+  assistTargets.length = round ? fighters.length - 1 : 0;
+  if (round) {
+    for (let i = 1; i < fighters.length; i++) {
+      const other = fighters[i];
+      const target = (assistTargets[i - 1] ??= { id: 0, x: 0, y: 0, z: 0, alive: false });
+      target.id = other.id;
+      target.x = other.tank.state.x;
+      target.y = other.tank.state.y;
+      target.z = other.tank.state.z;
+      target.alive = round.isAlive(other.id);
+    }
+  }
+  const help = aimAssist.update(
+    assistSelf,
+    // A tap that was over before this step counts as the key held for the one step.
+    turretKeys.turn || aimTap,
+    turretKeys.raise,
+    assistTargets,
+    generated.world,
+    stepSeconds,
+  );
+  if (help.locked < 0) {
+    turretKeys.turn = help.turn;
+    turretKeys.raise = help.raise;
+    intent.elevate = help.elevate;
+  } else {
+    intent.aimMode = 'point';
+  }
+  intent.aimPoint.x = help.point.x;
+  intent.aimPoint.y = help.point.y;
+  intent.aimPoint.z = help.point.z;
+}
+
+/** One step of one tank, from what its driver wants: weapon, driving, aiming and firing. */
+function stepFighter(fighter: Fighter, stepSeconds: number): void {
+  const { world } = generated;
+  const { tank: body, weapons: guns, intent } = fighter;
+  // A destroyed tank does nothing; shells it fired fly on.
+  if (round && !round.isAlive(fighter.id)) return;
+  // Only the bots ask in this way, and they are there only in a round.
+  if (intent.unstick) round?.putBack(fighter, world);
+  if (intent.weapon !== guns.selected) selectWeapon(intent.weapon, fighter);
+
+  // Another tank in the way stops this one, as a wall would.
+  if (round) {
+    const { state } = body;
+    const heading = Math.sign(state.speed) || Math.sign(intent.controls.throttle);
+    if (heading !== 0 && round.inWay(fighter, heading)) {
+      state.speed = 0;
+      if (Math.sign(intent.controls.throttle) === heading) intent.controls.throttle = 0;
+    }
+  }
+  // At speed the tank goes through what it would otherwise stop against.
+  rammed.length = 0;
+  ramBlocks(world, body.state, stepSeconds, rammed);
+  if (rammed.length > 0) onRam(fighter);
+
+  let aim: THREE.Vector3 | typeof intent.aimKeys | null = null;
+  let range: THREE.Vector3 | null = null;
+  if (intent.aimMode === 'keys') {
+    aim = intent.aimKeys;
+    if (intent.elevate) {
+      range = fighter.aim.set(intent.aimPoint.x, intent.aimPoint.y, intent.aimPoint.z);
+    }
+  } else if (intent.aimMode === 'point') {
+    aim = fighter.aim.set(intent.aimPoint.x, intent.aimPoint.y, intent.aimPoint.z);
+  }
+  body.update(intent.controls, aim, world, stepSeconds, range);
+  body.emitDust(particles, world, stepSeconds);
+
+  if (intent.fire) fire(fighter);
+  continueBurst(fighter, stepSeconds);
+  // The last shot from a crate is gone: back to the cannon.
+  if (guns.ammo[guns.selected] <= 0 && !guns.bursting) selectWeapon(0, fighter);
 }
 
 const bodyPosition = new THREE.Vector3();
@@ -1009,6 +1735,9 @@ function shakeCamera(): void {
   if (solidUnderCamera(position, 0)) position.copy(unshaken);
 }
 
+/** A tank that has just come back is drawn and hidden in turn, each for this many milliseconds. */
+const SHIELD_FLICKER_MS = 90;
+const allShells: FlyingShell[] = [];
 const timestep = new FixedTimestep();
 const readinessOf = (weapon: number): number => weapons.readinessOf(weapon);
 /** Whether the slow-motion notice is up. */
@@ -1086,10 +1815,18 @@ function frame(time: number): void {
       config.sim.maxFrameTime,
       update,
     );
+    if (roundFinished) showResults();
   }
 
   // Cameras run per frame on real time, so looking around stays smooth in slow motion.
-  tank.render(alpha);
+  for (const fighter of fighters) {
+    fighter.tank.render(alpha);
+    // A destroyed tank is gone until it comes back, and then flickers while nothing can hurt it.
+    fighter.tank.group.visible =
+      !round ||
+      (round.isAlive(fighter.id) &&
+        !(round.isShielded(fighter.id) && Math.floor(time / SHIELD_FLICKER_MS) % 2 === 1));
+  }
   const tankPosition = tank.group.position;
   if (mode === 'start') {
     orbitCamera(frameSeconds, tankPosition);
@@ -1105,8 +1842,7 @@ function frame(time: number): void {
     const boosting = controls.boost && controls.throttle > 0;
     if (keyboardAim) {
       gunHeading.yaw = tank.getGunYaw();
-      // A lobbing weapon points at the sky; the camera stays on the ground ahead.
-      gunHeading.pitch = weapons.current.lob ? 0 : tank.barrelPitch;
+      gunHeading.pitch = gunViewPitch();
     }
     chaseCamera.update(
       frameSeconds,
@@ -1119,12 +1855,13 @@ function frame(time: number): void {
     gameScene.setShadowFocus(tankPosition);
   }
   const inGame = mode !== 'start';
-  if (playing) updateGunMarker();
+  const inOnePiece = !round || round.isAlive(player.id);
+  if (playing && inOnePiece) updateGunMarker();
   else hud.setGunMarker(null);
   hud.setWeaponsVisible(inGame && !flying);
-  hud.setScoreVisible(inGame);
+  hud.setScoreVisible(inGame && !round);
   hud.setScore(score.destroyed, score.best);
-  hud.updateWeapons(weapons.selected, readinessOf);
+  hud.updateWeapons(weapons.selected, readinessOf, round ? weapons.ammo : undefined);
   const slow = inGame && config.sim.timeScale < 1;
   if (slow !== slowShown) {
     slowShown = slow;
@@ -1133,7 +1870,11 @@ function frame(time: number): void {
   probeQuality(frameSeconds);
 
   if (playing) {
-    sound.engine(tank.state.speed / config.tank.topSpeed, Math.abs(controls.throttle));
+    if (inOnePiece) {
+      sound.engine(tank.state.speed / config.tank.topSpeed, Math.abs(controls.throttle));
+    } else {
+      sound.engine(0, 0);
+    }
     score.update(frameSeconds);
     hud.updateToasts(frameSeconds, config.score.toastSeconds);
     // Shake after aiming, so it rattles the view without rattling the gun.
@@ -1147,7 +1888,17 @@ function frame(time: number): void {
   }
   debris.render(alpha);
   wreckage.render(alpha);
-  tracers.render(weapons.shells, alpha);
+  allShells.length = 0;
+  for (const fighter of fighters) allShells.push(...fighter.weapons.shells);
+  tracers.render(allShells, alpha);
+  arenaView.render(
+    round ? round.crates.crates : [],
+    round ? round.repairs.repairs : [],
+    playing ? frameSeconds : 0,
+  );
+  // Asked afresh: the results are up once time has run out, with nothing more to show behind them.
+  // Nor is there behind the loading screen, where the first beep of the countdown would go unheard.
+  updateArcadeHud(frameSeconds, mode === 'playing');
 
   worldRenderer.update();
   gameScene.render();

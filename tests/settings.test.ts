@@ -44,6 +44,7 @@ describe('settings', () => {
       quality: 'low' as const,
       qualityChosen: true,
       keyboardAim: true,
+      aimAssist: false,
       debug: true,
     };
     saveSettings(store, settings);
@@ -106,7 +107,9 @@ describe('settings', () => {
       sensitivity: 0.005,
       quality: 'low',
       keyboardAim: true,
+      aimAssist: false,
     });
+    expect(config.controls.aimAssist).toBe(false);
     expect(config.audio.volume).toBe(0.1);
     expect(config.chaseCamera.sensitivity).toBe(0.005);
     expect(config.controls.keyboardAim).toBe(true);

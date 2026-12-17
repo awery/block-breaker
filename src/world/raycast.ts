@@ -14,6 +14,20 @@ export interface VoxelHit {
   distance: number;
 }
 
+/**
+ * Says where a straight line first meets something that is not a block, such
+ * as a tank: how far along it, from 0 at the start to 1 at the end, or null if
+ * there is nothing on it.
+ */
+export type LineTest = (
+  fromX: number,
+  fromY: number,
+  fromZ: number,
+  toX: number,
+  toY: number,
+  toZ: number,
+) => number | null;
+
 function isNotAir(block: number): boolean {
   return block !== Block.Air;
 }

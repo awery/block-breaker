@@ -573,13 +573,14 @@ function isOpenLevelSpot(world: World, x: number, z: number): boolean {
 
 /**
  * Find level, open ground near a point for the tank to respawn on: the closest
- * such spot at least `respawnMinDistance` away. Returns null if there is none
- * within the search radius.
+ * such spot at least `respawnMinDistance` away that `allowed`, if given, has
+ * nothing against. Returns null if there is none within the search radius.
  */
 export function findRespawnSpot(
   world: World,
   nearX: number,
   nearZ: number,
+  allowed: ((x: number, z: number) => boolean) | null = null,
 ): { x: number; z: number } | null {
   const { respawnMinDistance, respawnSearchRadius } = config.tank;
   const ringSpacing = 2;
@@ -589,6 +590,7 @@ export function findRespawnSpot(
       const angle = (i / steps) * Math.PI * 2;
       const x = Math.floor(nearX + Math.sin(angle) * radius) + 0.5;
       const z = Math.floor(nearZ + Math.cos(angle) * radius) + 0.5;
+      if (allowed && !allowed(x, z)) continue;
       if (isOpenLevelSpot(world, x, z)) return { x, z };
     }
   }

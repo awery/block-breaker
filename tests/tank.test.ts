@@ -869,6 +869,38 @@ describe('keyboard aim', () => {
     hold(tank, IDLE, 0, 0, 1);
     expect(tank.turretYaw).toBeGreaterThan(interruptedAt);
   });
+
+  it('raises the barrel by itself for a range it is given, and leaves the turret to the keys', () => {
+    const tank = new Tank(scene());
+    tank.place(world, 48, 48, 0);
+    const far = new THREE.Vector3(48, tank.state.y + 14, 48 + 30);
+    for (let i = 0; i < Math.round(2 / STEP); i++)
+      tank.update(IDLE, { turn: 1, raise: 0 }, world, STEP, far);
+    // Up towards the point, which is well above the tank...
+    expect(tank.barrelPitch / DEG).toBeGreaterThan(15);
+    // ...while the turret went where the key sent it, not round to the point.
+    expect(tank.turretYaw / DEG).toBeCloseTo(config.controls.keyAimTurnRate * 2);
+
+    // Raising by hand takes the barrel over while the key is down.
+    const before = tank.barrelPitch;
+    for (let i = 0; i < Math.round(0.2 / STEP); i++)
+      tank.update(IDLE, { turn: 0, raise: -1 }, world, STEP, far);
+    expect(tank.barrelPitch / DEG).toBeCloseTo(
+      before / DEG - config.controls.keyAimPitchRate * 0.2,
+    );
+  });
+
+  it('centres the turret but not the barrel while the barrel is setting itself', () => {
+    const tank = new Tank(scene());
+    tank.place(world, 48, 48, 0);
+    hold(tank, IDLE, 1, 0, 1);
+    const high = new THREE.Vector3(48, tank.state.y + 14, 48 + 30);
+    tank.centerTurret();
+    for (let i = 0; i < Math.round(3 / STEP); i++)
+      tank.update(IDLE, { turn: 0, raise: 0 }, world, STEP, high);
+    expect(Math.cos(tank.turretYaw)).toBeCloseTo(1);
+    expect(tank.barrelPitch / DEG).toBeGreaterThan(15);
+  });
 });
 
 describe('tracks', () => {

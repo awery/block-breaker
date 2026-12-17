@@ -17,6 +17,8 @@ export interface FlyingShell extends Shell {
   age: number;
   /** Which weapon fired it: an index into `weaponKeys`. */
   weapon: number;
+  /** Whose gun it came from: the `owner` of the `Weapons` that launched it. */
+  owner: number;
 }
 
 /** The weapons' names as shown to the player, in the order of their keys. */
@@ -26,6 +28,18 @@ export const weaponNames: Record<WeaponKey, string> = {
   mortar: 'Mortar',
   rockets: 'Rockets',
   megaBomb: 'Mega bomb',
+};
+
+/**
+ * A colour for each weapon: of the crates it comes in, of its picture on the
+ * screen and of the trim on its gun, so that one can be told from the other.
+ */
+export const weaponColors: Record<WeaponKey, string> = {
+  cannon: '#e8edf5',
+  machineGun: '#a8e05f',
+  mortar: '#ffb020',
+  rockets: '#35c9ff',
+  megaBomb: '#ff4d6d',
 };
 
 export const WEAPON_COUNT = weaponKeys.length;
@@ -47,6 +61,10 @@ export class Weapons {
   readonly shells: FlyingShell[] = [];
   /** The selected weapon: an index into `weaponKeys`. */
   selected = 0;
+  /** Whose weapons these are; stamped on every shell they launch. */
+  owner = 0;
+  /** Shots left for each weapon. Infinity, as everything starts, is no limit. */
+  readonly ammo = new Array<number>(WEAPON_COUNT).fill(Infinity);
   private readonly reloadLeft = new Array<number>(WEAPON_COUNT).fill(0);
   /** Shells still to come from the burst being fired, the weapon firing it, and the wait for the next. */
   private burstLeft = 0;
@@ -66,6 +84,11 @@ export class Weapons {
   readinessOf(weapon: number): number {
     const { reload } = weaponConfig(weapon);
     return reload <= 0 ? 1 : 1 - Math.min(1, this.reloadLeft[weapon] / reload);
+  }
+
+  /** Whether shells of a burst are still to leave the gun. */
+  get bursting(): boolean {
+    return this.burstLeft > 0;
   }
 
   /** Switch weapon. A burst already under way stops. */
@@ -89,6 +112,8 @@ export class Weapons {
     directionZ: number,
   ): boolean {
     if (this.reloadLeft[this.selected] > 0 || this.burstLeft > 0) return false;
+    if (this.ammo[this.selected] <= 0) return false;
+    this.ammo[this.selected]--;
     const weapon = this.current;
     this.reloadLeft[this.selected] = weapon.reload;
     this.burstWeapon = this.selected;
@@ -162,6 +187,7 @@ export class Weapons {
       previousZ: z,
       age: 0,
       weapon,
+      owner: this.owner,
     });
   }
 

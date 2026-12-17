@@ -1,0 +1,1648 @@
+/*
+ * Everything drawn with HTML over the game: the screen while playing, and the
+ * menus. The look is that of a chunky toy: dark outlines, hard shadows straight
+ * down, flat bright colours, and one loud typeface for names and numbers.
+ *
+ * Sizes are in rem, and a rem follows the height of the window (16px at 1080
+ * lines), so the screen keeps its proportions on a small laptop and a large
+ * monitor alike.
+ */
+
+@font-face {
+  font-family: 'Russo One';
+  font-style: normal;
+  font-weight: 400;
+  /* The first thing on screen is the game's name: better late than in the wrong letters. */
+  font-display: block;
+  src: url('../../node_modules/@fontsource/russo-one/files/russo-one-latin-400-normal.woff2')
+    format('woff2');
+}
+
+:root {
+  --ink: #141824;
+  --shade: rgba(10, 12, 20, 0.6);
+  --plate: rgba(27, 33, 50, 0.88);
+  --panel: #232a3d;
+  --raised: #3a4563;
+  --sunk: #151a28;
+  --line: #3d4868;
+  --paper: #f6f2e7;
+  --dim: #aeb7cc;
+  --amber: #ffb627;
+  --amber-light: #ffd666;
+  --amber-deep: #e58a00;
+  --red: #ff4d5e;
+  --green: #72dd62;
+  --blue: #45c4ff;
+  --focus: #7fe3ff;
+  --display: 'Russo One', 'Arial Black', 'Segoe UI Black', system-ui, sans-serif;
+  --body: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  /* The edge every plate and button has, and the shadow it stands on. */
+  --edge: 0.1875rem solid var(--ink);
+  --drop: 0 0.25rem 0 var(--shade);
+}
+
+html {
+  font-size: clamp(12px, 1.4815vh, 22px);
+}
+
+.sign {
+  flex: none;
+  width: 1em;
+  height: 1em;
+}
+
+/* Letters with a dark line round them, to be read over anything. */
+.hud-weapon span,
+.hud-toast,
+.arcade-banner b,
+.arcade-label span,
+.hud-loading p {
+  -webkit-text-stroke: 0.32em var(--ink);
+  paint-order: stroke fill;
+}
+
+/* --- Keys -------------------------------------------------------------------- */
+
+.keys {
+  display: inline-flex;
+  gap: 0.2rem;
+}
+kbd {
+  box-sizing: border-box;
+  min-width: 1.55rem;
+  height: 1.5rem;
+  padding: 0 0.35rem;
+  border: 0.125rem solid var(--ink);
+  border-radius: 0.35rem;
+  background: var(--paper);
+  /* The side of the key, below its top. */
+  box-shadow: 0 0.16rem 0 #8e95a8;
+  color: var(--ink);
+  font: 700 0.72rem/1.25rem var(--body);
+  text-align: center;
+  white-space: nowrap;
+}
+.key-list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 0.45rem 0.8rem;
+  font-size: 0.875rem;
+  line-height: 1.3;
+}
+.key-list .keys {
+  justify-content: flex-end;
+}
+.key-list .keys-note {
+  grid-column: 1 / -1;
+  color: var(--dim);
+}
+
+/* --- Aiming ------------------------------------------------------------------ */
+
+.hud-crosshair {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -5px 0 0 -5px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: #fff;
+  pointer-events: none;
+}
+.hud-gun-marker {
+  position: fixed;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  border-radius: 50%;
+  /* A ring that fills clockwise as the gun reloads. */
+  background: conic-gradient(#fff var(--loaded, 360deg), rgba(255, 255, 255, 0.28) 0);
+  -webkit-mask: radial-gradient(circle, transparent 9px, #000 10px);
+  mask: radial-gradient(circle, transparent 9px, #000 10px);
+  filter: drop-shadow(0 0 1px var(--ink)) drop-shadow(0 0 1px var(--ink));
+  pointer-events: none;
+}
+.hud-gun-marker.reloading {
+  background: conic-gradient(var(--amber) var(--loaded, 360deg), rgba(255, 255, 255, 0.28) 0);
+}
+/* The shell would land behind something: small, grey and see-through. */
+.hud-gun-marker.out-of-view {
+  transform: scale(0.75);
+  opacity: 0.75;
+  background: conic-gradient(
+    rgba(150, 156, 166, 0.95) var(--loaded, 360deg),
+    rgba(150, 156, 166, 0.3) 0
+  );
+}
+
+/* --- The row of weapons ------------------------------------------------------ */
+
+.hud-weapons {
+  position: fixed;
+  left: 50%;
+  bottom: 1.25rem;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+.hud-weapon {
+  position: relative;
+  box-sizing: border-box;
+  width: 4.6rem;
+  height: 4.6rem;
+  border: var(--edge);
+  border-radius: 0.8rem;
+  background: linear-gradient(#3b4666, #262e45);
+  box-shadow:
+    inset 0 0.125rem 0 rgba(255, 255, 255, 0.16),
+    var(--drop);
+  transition:
+    transform 0.12s,
+    box-shadow 0.12s;
+}
+.hud-weapon svg {
+  position: absolute;
+  inset: 0.2rem;
+  width: calc(100% - 0.4rem);
+  height: calc(100% - 0.4rem);
+  opacity: 0.78;
+}
+/* A shutter over the picture that draws back upwards as the weapon reloads. */
+.hud-weapon i {
+  position: absolute;
+  inset: 0;
+  border-radius: 0.6rem 0.6rem 0 0;
+  background: rgba(12, 14, 22, 0.78);
+  box-shadow: 0 0.125rem 0 var(--amber);
+  transform-origin: top;
+  transform: scaleY(calc(1 - var(--loaded, 1)));
+}
+.hud-weapon:not(.reloading) i,
+.hud-weapon.rapid i {
+  display: none;
+}
+/* The key that picks it, on a tab at the corner. */
+.hud-weapon b {
+  position: absolute;
+  left: -0.5rem;
+  top: -0.5rem;
+  box-sizing: border-box;
+  min-width: 1.4rem;
+  height: 1.4rem;
+  border: 0.125rem solid var(--ink);
+  border-radius: 0.4rem;
+  background: var(--paper);
+  box-shadow: 0 0.125rem 0 var(--ink);
+  color: var(--ink);
+  font: 0.8rem/1.15rem var(--display);
+  text-align: center;
+}
+/* How many shots a weapon from a crate has left. */
+.hud-weapon em {
+  position: absolute;
+  right: -0.5rem;
+  bottom: -0.4rem;
+  padding: 0 0.35rem;
+  border: 0.125rem solid var(--ink);
+  border-radius: 0.4rem;
+  background: var(--accent, var(--amber));
+  color: var(--ink);
+  font: 0.8rem/1.15rem var(--display);
+}
+.hud-weapon em:empty {
+  display: none;
+}
+/* Its name, over the one in use. */
+.hud-weapon span {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 0.55rem);
+  transform: translateX(-50%);
+  color: #fff;
+  font: 0.85rem/1 var(--display);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  opacity: 0;
+}
+.hud-weapon.selected {
+  transform: translateY(-0.45rem);
+  background: linear-gradient(
+    color-mix(in srgb, var(--accent, var(--amber)) 38%, #3b4666),
+    color-mix(in srgb, var(--accent, var(--amber)) 14%, #262e45)
+  );
+  box-shadow:
+    inset 0 0.125rem 0 rgba(255, 255, 255, 0.3),
+    0 0 0 0.1875rem var(--amber),
+    0 0.7rem 0 var(--shade);
+}
+.hud-weapon.selected svg {
+  opacity: 1;
+}
+.hud-weapon.selected span {
+  opacity: 1;
+}
+/* A weapon from a crate that has no shots left: an empty place waiting to be filled. */
+.hud-weapon.empty {
+  border-style: dashed;
+  background: rgba(27, 33, 50, 0.6);
+  box-shadow: none;
+}
+.hud-weapon.empty svg {
+  filter: grayscale(1) brightness(0.75);
+  opacity: 0.4;
+}
+.hud-weapon.empty b {
+  opacity: 0.6;
+}
+.hud-weapon.gained {
+  animation: slot-gained 0.5s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes slot-gained {
+  0% {
+    scale: 1;
+    filter: brightness(2.2);
+  }
+  40% {
+    scale: 1.28;
+  }
+  100% {
+    scale: 1;
+    filter: none;
+  }
+}
+
+/* --- Free play: blocks destroyed -------------------------------------------- */
+
+.hud-score {
+  position: fixed;
+  left: 1.25rem;
+  top: 1.1rem;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.5rem 1rem 0.5rem 0.7rem;
+  border: var(--edge);
+  border-radius: 0.8rem;
+  background: var(--plate);
+  box-shadow: var(--drop);
+  color: var(--paper);
+  font: 0.75rem/1.2 var(--body);
+  pointer-events: none;
+}
+.hud-score .sign {
+  width: 2.3rem;
+  height: 2.3rem;
+  color: var(--amber);
+}
+.hud-score em {
+  display: block;
+  color: var(--dim);
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.hud-score b {
+  display: block;
+  width: fit-content;
+  font: 1.7rem/1.1 var(--display);
+  font-variant-numeric: tabular-nums;
+  transform-origin: left center;
+}
+.hud-score b.bump {
+  animation: score-bump 0.22s ease-out;
+}
+@keyframes score-bump {
+  30% {
+    scale: 1.18;
+    color: var(--amber-light);
+  }
+}
+.hud-score span {
+  display: block;
+  color: var(--dim);
+}
+
+/* --- Messages ---------------------------------------------------------------- */
+
+.hud-notice {
+  position: fixed;
+  left: 50%;
+  top: 1.2rem;
+  transform: translateX(-50%) skewX(-10deg);
+  padding: 0.3rem 1.1rem;
+  border: var(--edge);
+  border-radius: 0.4rem;
+  background: var(--amber);
+  box-shadow: var(--drop);
+  color: var(--ink);
+  font: 0.95rem/1.3 var(--display);
+  letter-spacing: 0.14em;
+  pointer-events: none;
+}
+.hud-toast {
+  position: fixed;
+  left: 50%;
+  top: 6.4rem;
+  transform: translateX(-50%) rotate(-2deg);
+  color: var(--amber-light);
+  font: 1.9rem/1.2 var(--display);
+  text-shadow: 0 0.18rem 0 var(--ink);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s;
+}
+.hud-toast.showing {
+  opacity: 1;
+  animation: toast-pop 0.32s cubic-bezier(0.3, 1.7, 0.5, 1);
+}
+@keyframes toast-pop {
+  from {
+    scale: 0.5;
+  }
+}
+
+/* --- The list of controls ---------------------------------------------------- */
+
+.hud-hint {
+  position: fixed;
+  left: 1.25rem;
+  bottom: 1.25rem;
+  box-sizing: border-box;
+  max-width: 24rem;
+  padding: 0 1rem 0.9rem;
+  overflow: hidden;
+  border: var(--edge);
+  border-radius: 0.8rem;
+  background: var(--plate);
+  box-shadow: var(--drop);
+  color: var(--paper);
+  font-family: var(--body);
+  pointer-events: none;
+}
+.hud-hint > b {
+  display: block;
+  margin: 0 -1rem 0.75rem;
+  padding: 0.4rem 1rem;
+  background: var(--amber);
+  color: var(--ink);
+  font: 0.95rem/1.3 var(--display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+/* The debug readout has that corner while the debug tools are showing. */
+.debug-on .hud-hint {
+  bottom: auto;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.debug-readout {
+  position: fixed;
+  left: 8px;
+  bottom: 8px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font:
+    12px/1.45 ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  pointer-events: none;
+}
+/* The frame-rate meter sits in the top-left corner while the debug tools are showing. */
+.debug-on .hud-score,
+.debug-on .arcade-board {
+  top: calc(48px + 0.75rem);
+}
+
+/* --- Arcade mode ------------------------------------------------------------- */
+
+.arcade {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  color: var(--paper);
+  font: 0.875rem/1.3 var(--body);
+}
+
+/* The clock, on a slanted plate. */
+.arcade-time {
+  position: absolute;
+  left: 50%;
+  top: 1rem;
+  transform: translateX(-50%);
+  padding: 0.25rem 1.3rem 0.2rem;
+  font: 2.3rem/1.1 var(--display);
+  white-space: nowrap;
+  isolation: isolate;
+}
+.arcade-time::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border: var(--edge);
+  border-radius: 0.5rem;
+  background: var(--plate);
+  box-shadow: var(--drop);
+  transform: skewX(-10deg);
+}
+.arcade-time span {
+  display: inline-block;
+  width: 0.68em;
+  text-align: center;
+}
+.arcade-time span.colon {
+  width: 0.36em;
+  color: var(--dim);
+}
+.arcade-time.ending {
+  color: var(--paper);
+  animation: time-ending 1s ease-out infinite;
+}
+.arcade-time.ending::before {
+  background: #d32f43;
+}
+@keyframes time-ending {
+  0% {
+    scale: 1.14;
+  }
+  40%,
+  100% {
+    scale: 1;
+  }
+}
+
+/* The scoreboard. */
+.arcade-board {
+  position: absolute;
+  left: 1.25rem;
+  top: 1.1rem;
+  min-width: 15.5rem;
+  margin: 0;
+  padding: 0 0 0.35rem;
+  overflow: hidden;
+  border: var(--edge);
+  border-radius: 0.8rem;
+  background: var(--plate);
+  box-shadow: var(--drop);
+  list-style: none;
+  counter-reset: place;
+  font-variant-numeric: tabular-nums;
+}
+.arcade-board li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.15rem 0.35rem 0;
+  padding: 0.12rem 0.5rem 0.12rem 0.3rem;
+  border-radius: 0.4rem;
+  font-weight: 600;
+  counter-increment: place;
+}
+.arcade-board li::before {
+  content: counter(place);
+  width: 1rem;
+  color: var(--dim);
+  font: 0.8rem var(--display);
+  text-align: center;
+}
+.arcade-board li.head {
+  margin: 0 0 0.3rem;
+  padding: 0.35rem 0.85rem 0.35rem 0.8rem;
+  border-radius: 0;
+  background: var(--ink);
+  color: var(--dim);
+  font: 0.8rem/1.3 var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  counter-increment: none;
+}
+.arcade-board li.head::before {
+  content: none;
+}
+/* The signs stand over the columns they name: kills, then blocks. */
+.arcade-board li.head .sign {
+  width: 0.95rem;
+  height: 0.95rem;
+  margin-left: 0.75rem;
+  color: var(--amber);
+}
+.arcade-board li.head .sign + .sign {
+  margin-left: 2.55rem;
+  color: var(--dim);
+}
+.arcade-board span {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+}
+/* A chip in the tank's own colour. */
+.arcade-board li:not(.head) span::before,
+.results-table td:nth-child(2)::before {
+  content: '';
+  flex: none;
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-right: 0.5rem;
+  border: 0.1rem solid var(--ink);
+  border-radius: 0.2rem;
+  background: var(--tank, #fff);
+}
+.arcade-board b {
+  min-width: 1.7rem;
+  font: 1.05rem/1.2 var(--display);
+  text-align: right;
+}
+.arcade-board i {
+  min-width: 3.5rem;
+  color: var(--dim);
+  font-size: 0.78rem;
+  font-style: normal;
+  text-align: right;
+}
+.arcade-board li.you {
+  background: var(--amber);
+  color: var(--ink);
+}
+.arcade-board li.you::before,
+.arcade-board li.you i {
+  color: rgba(20, 24, 36, 0.75);
+}
+.arcade-board li.down {
+  opacity: 0.45;
+}
+.arcade-board li.you.down {
+  opacity: 0.7;
+}
+
+/* Health, to the left of the weapons. */
+.arcade-health,
+.arcade-mine {
+  position: absolute;
+  bottom: 1.9rem;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 3.25rem;
+  border: var(--edge);
+  border-radius: 0.8rem;
+  background: var(--plate);
+  box-shadow: var(--drop);
+}
+.arcade-health {
+  right: calc(50% + 13.8rem);
+  gap: 0.55rem;
+  padding: 0 0.8rem 0 0.65rem;
+}
+.arcade-health .sign {
+  width: 1.6rem;
+  height: 1.6rem;
+  color: var(--red);
+}
+.arcade-health .shield {
+  display: none;
+  color: var(--blue);
+}
+.arcade-health.shielded .shield {
+  display: block;
+}
+.arcade-health.shielded .heart {
+  display: none;
+}
+.arcade-health div {
+  position: relative;
+  width: 9.5rem;
+  height: 1.15rem;
+  overflow: hidden;
+  border: 0.15rem solid var(--ink);
+  border-radius: 0.35rem;
+  background: var(--sunk);
+}
+.arcade-health i {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  background: linear-gradient(#9cf089, var(--green) 45%, #4bb840);
+  transition: transform 0.15s;
+}
+/* Cut into ten, to be read at a glance. */
+.arcade-health div::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0 calc(10% - 0.1rem),
+    var(--ink) calc(10% - 0.1rem) 10%
+  );
+}
+.arcade-health.low i {
+  background: linear-gradient(#ff8a94, var(--red) 45%, #d92c40);
+}
+.arcade-health.low .heart {
+  animation: heart-low 0.6s ease-in-out infinite;
+}
+@keyframes heart-low {
+  50% {
+    scale: 1.25;
+  }
+}
+.arcade-health.shielded i {
+  background: linear-gradient(#a5e4ff, var(--blue) 45%, #1f9fe0);
+}
+/* A heart was picked up. */
+.arcade-health.healed {
+  animation: health-healed 0.6s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes health-healed {
+  0% {
+    scale: 1;
+    box-shadow:
+      0 0 0 0 var(--green),
+      var(--drop);
+  }
+  30% {
+    scale: 1.14;
+    box-shadow:
+      0 0 0 0.45rem var(--green),
+      var(--drop);
+  }
+  100% {
+    scale: 1;
+    box-shadow:
+      0 0 0 0 rgba(114, 221, 98, 0),
+      var(--drop);
+  }
+}
+.arcade-health b {
+  min-width: 2.2rem;
+  font: 1.25rem/1 var(--display);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* The player's own place and score, to the right of the weapons. */
+.arcade-mine {
+  left: calc(50% + 13.8rem);
+  gap: 0.7rem;
+  padding: 0 0.9rem 0 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.arcade-mine b {
+  font: 1.6rem/1 var(--display);
+}
+.arcade-mine.leading b {
+  color: var(--amber);
+}
+.arcade-mine p {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  font: 700 0.8rem/1.25 var(--body);
+}
+.arcade-mine p .sign {
+  color: var(--amber);
+}
+.arcade-mine p + p {
+  color: var(--dim);
+}
+.arcade-mine p + p .sign {
+  color: var(--dim);
+}
+
+/* Large words in the middle of the screen, over the names of the tanks. */
+.arcade-banner {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  top: 22%;
+  transform: translateX(-50%);
+  text-align: center;
+  white-space: nowrap;
+}
+.arcade-banner b {
+  display: block;
+  color: var(--amber);
+  font: 4.5rem/1.1 var(--display);
+  letter-spacing: 0.02em;
+  text-shadow: 0 0.06em 0 var(--ink);
+  text-transform: uppercase;
+  -webkit-text-stroke-width: 0.16em;
+}
+.arcade-banner span {
+  display: inline-block;
+  margin-top: 0.5rem;
+  padding: 0.25rem 0.9rem;
+  border: 0.15rem solid var(--ink);
+  border-radius: 0.5rem;
+  background: var(--plate);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.arcade-banner span:empty {
+  display: none;
+}
+.arcade-banner.count b,
+.arcade-banner.go b {
+  font-size: 9rem;
+  line-height: 1;
+  -webkit-text-stroke-width: 0.1em;
+}
+.arcade-banner.go b {
+  color: var(--green);
+  rotate: -4deg;
+}
+.arcade-banner.down b {
+  color: var(--red);
+}
+.arcade-banner.in b {
+  animation: banner-in 0.35s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.arcade-banner.warn.in b {
+  animation:
+    banner-in 0.35s cubic-bezier(0.3, 1.6, 0.5, 1),
+    banner-warn 0.7s 0.35s steps(2, jump-none) infinite;
+}
+@keyframes banner-in {
+  from {
+    scale: 2;
+    opacity: 0;
+  }
+}
+@keyframes banner-warn {
+  to {
+    color: var(--red);
+  }
+}
+
+/* Who destroyed whom. */
+.arcade-feed {
+  position: absolute;
+  right: 1.25rem;
+  top: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.35rem;
+}
+/* The tuning panel has that corner while the debug tools are showing. */
+.debug-on .arcade-feed {
+  right: calc(260px + 0.75rem);
+}
+.arcade-feed div {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.25rem 0.7rem;
+  border: 0.15rem solid var(--ink);
+  border-radius: 0.5rem;
+  background: var(--plate);
+  color: var(--dim);
+  font-weight: 600;
+  animation: feed-in 0.25s ease-out;
+}
+@keyframes feed-in {
+  from {
+    translate: 2rem 0;
+    opacity: 0;
+  }
+}
+.arcade-feed span {
+  color: color-mix(in srgb, var(--tank, #fff) 78%, #fff);
+  font-weight: 800;
+}
+.arcade-feed .sign {
+  color: var(--paper);
+}
+.arcade-feed div.mine {
+  border-color: var(--amber);
+  background: rgba(20, 24, 36, 0.94);
+  color: var(--paper);
+}
+.arcade-feed div.mine .sign {
+  color: var(--amber);
+}
+
+/* A name and a health bar over every other tank. */
+.arcade-label {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  text-align: center;
+  white-space: nowrap;
+}
+.arcade-label span {
+  color: color-mix(in srgb, var(--tank, #fff) 72%, #fff);
+  font: 0.85rem/1.2 var(--display);
+  letter-spacing: 0.03em;
+}
+.arcade-label u {
+  display: block;
+  width: 3.4rem;
+  height: 0.4rem;
+  margin: 0.2rem auto 0;
+  overflow: hidden;
+  border: 0.125rem solid var(--ink);
+  border-radius: 0.25rem;
+  background: var(--sunk);
+}
+.arcade-label i {
+  display: block;
+  height: 100%;
+  transform-origin: left;
+  background: color-mix(in srgb, var(--tank, #fff) 80%, #fff);
+}
+
+/* Corners round the tank the gun is following. */
+.arcade-lock {
+  position: absolute;
+  display: none;
+  transform: translate(-50%, -50%);
+  --corner: 28%;
+  --line: 3px;
+  --lock: var(--amber-light);
+  background:
+    linear-gradient(var(--lock), var(--lock)) top left / var(--corner) var(--line),
+    linear-gradient(var(--lock), var(--lock)) top left / var(--line) var(--corner),
+    linear-gradient(var(--lock), var(--lock)) top right / var(--corner) var(--line),
+    linear-gradient(var(--lock), var(--lock)) top right / var(--line) var(--corner),
+    linear-gradient(var(--lock), var(--lock)) bottom left / var(--corner) var(--line),
+    linear-gradient(var(--lock), var(--lock)) bottom left / var(--line) var(--corner),
+    linear-gradient(var(--lock), var(--lock)) bottom right / var(--corner) var(--line),
+    linear-gradient(var(--lock), var(--lock)) bottom right / var(--line) var(--corner);
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 0 1px var(--ink)) drop-shadow(0 0 1px var(--ink));
+}
+.arcade-lock.on-target {
+  --line: 4px;
+  --lock: #fff27a;
+}
+
+.arcade-radar {
+  position: absolute;
+  right: 1.25rem;
+  bottom: 1.5rem;
+  box-sizing: border-box;
+  width: 9.5rem;
+  height: 9.5rem;
+  border: var(--edge);
+  border-radius: 50%;
+  box-shadow: var(--drop);
+}
+/* Hit: a red glow from the side of the screen the shot came from, and a little of it all round. */
+.arcade-hurt {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  box-shadow: inset 0 0 5rem 0 rgba(235, 40, 50, 0.3);
+  will-change: opacity;
+}
+/*
+ * The glow from one side: a soft red disc, most of it off the screen. It is
+ * drawn once at half its size and only ever moved, which costs nothing.
+ */
+.arcade-hurt i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 66vw;
+  height: 66vh;
+  margin: -33vh 0 0 -33vw;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    rgb(240, 30, 45),
+    rgba(240, 30, 45, 0.7) 30%,
+    rgba(240, 30, 45, 0) 100%
+  );
+  will-change: transform;
+}
+/* The player's own blast came from nowhere in particular. */
+.arcade-hurt.all {
+  box-shadow: inset 0 0 7rem 1rem rgba(235, 40, 50, 0.65);
+}
+.arcade-hurt.all i {
+  display: none;
+}
+/* An arc round the middle of the screen, turned to where the shot came from. */
+.arcade-hurt-mark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 40rem;
+  height: 40rem;
+  margin: -20rem 0 0 -20rem;
+  opacity: 0;
+  filter: drop-shadow(0 0 0.5rem rgba(255, 60, 70, 0.75));
+  /* Turned every frame: kept as a picture of its own, so nothing is redrawn. */
+  will-change: transform, opacity;
+}
+
+/* --- The game's name --------------------------------------------------------- */
+
+.logo {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  font: 1rem/0.92 var(--display);
+  text-transform: uppercase;
+  white-space: nowrap;
+  rotate: -3deg;
+  isolation: isolate;
+}
+.logo span {
+  position: relative;
+  display: block;
+}
+/* The same words again behind, as a thick dark outline with a shadow below. */
+.logo span::before {
+  content: attr(data-text);
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: -1;
+  color: var(--ink);
+  -webkit-text-stroke: 0.26em var(--ink);
+  text-shadow: 0 0.1em 0 var(--ink);
+}
+.logo-top {
+  color: #fff;
+  font-size: 2.7em;
+  letter-spacing: 0.05em;
+}
+/* Painted like a wall of blocks lit from above. */
+.logo-main {
+  margin-top: 0.02em;
+  background:
+    repeating-linear-gradient(0deg, rgba(120, 50, 0, 0.2) 0 0.03em, transparent 0.03em 0.2em),
+    repeating-linear-gradient(90deg, rgba(120, 50, 0, 0.2) 0 0.03em, transparent 0.03em 0.26em),
+    linear-gradient(#ffe37a 8%, var(--amber) 48%, var(--amber-deep) 92%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-size: 8em;
+  letter-spacing: 0.03em;
+}
+/* Blocks knocked loose. */
+.logo-block {
+  position: absolute;
+  z-index: -2;
+  box-sizing: border-box;
+  width: 1.7em;
+  height: 1.7em;
+  border: 0.2em solid var(--ink);
+  border-radius: 0.2em;
+  background: var(--amber);
+  box-shadow:
+    inset -0.16em -0.16em 0 rgba(0, 0, 0, 0.22),
+    inset 0.12em 0.12em 0 rgba(255, 255, 255, 0.4);
+  animation: block-drift 3.2s ease-in-out infinite;
+}
+.logo-block-1 {
+  right: -2.6em;
+  top: 3em;
+  rotate: 18deg;
+}
+.logo-block-2 {
+  right: -4.6em;
+  top: 5.6em;
+  width: 1.3em;
+  height: 1.3em;
+  background: #e0583f;
+  rotate: -24deg;
+  animation-delay: -1.1s;
+}
+.logo-block-3 {
+  right: -2.2em;
+  top: 8.2em;
+  width: 1em;
+  height: 1em;
+  background: #76bd4f;
+  rotate: 40deg;
+  animation-delay: -2.2s;
+}
+.logo-block-4 {
+  left: -2.8em;
+  top: 7.6em;
+  background: #e0583f;
+  rotate: -14deg;
+  animation-delay: -0.6s;
+}
+.logo-block-5 {
+  left: -4.6em;
+  top: 5em;
+  width: 1.25em;
+  height: 1.25em;
+  background: #9aa5ba;
+  rotate: 30deg;
+  animation-delay: -1.7s;
+}
+.logo-block-6 {
+  left: -2.2em;
+  top: 3.2em;
+  width: 0.95em;
+  height: 0.95em;
+  rotate: -36deg;
+  animation-delay: -2.6s;
+}
+@keyframes block-drift {
+  50% {
+    translate: 0 -0.3em;
+  }
+}
+
+/* --- Menus ------------------------------------------------------------------- */
+
+.menu {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  box-sizing: border-box;
+  overflow: auto;
+  background: rgba(10, 14, 26, 0.62);
+  color: var(--paper);
+  font: 1rem/1.45 var(--body);
+}
+/* The start screen lets more of the world show through. */
+.menu[data-screen='start'] {
+  background: linear-gradient(rgba(10, 14, 26, 0.08), rgba(10, 14, 26, 0.62));
+}
+.menu-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.6rem;
+  width: 60rem;
+  max-width: 100%;
+  max-height: 100%;
+}
+.menu h1 {
+  flex: none;
+  margin: 0 0 0.4rem;
+  font-size: 1rem;
+}
+.menu-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  padding: 1.5rem 1.75rem;
+  overflow: auto;
+  border: var(--edge);
+  border-radius: 1.1rem;
+  background: rgba(35, 42, 61, 0.96);
+  box-shadow:
+    inset 0 0.125rem 0 rgba(255, 255, 255, 0.1),
+    0 0.5rem 0 var(--shade);
+}
+.menu-narrow {
+  width: 29rem;
+}
+.menu-wide {
+  flex-direction: row;
+  gap: 1.75rem;
+  width: 100%;
+}
+.menu-main {
+  display: flex;
+  flex: 1.15 1 0;
+  flex-direction: column;
+  gap: 0.8rem;
+  min-width: 0;
+}
+.menu-arcade {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.menu-side {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-left: 1.75rem;
+  border-left: 0.15rem dashed var(--line);
+}
+@media (max-width: 760px), (max-aspect-ratio: 1/1) {
+  .menu {
+    align-items: flex-start;
+  }
+  .menu-start {
+    max-height: none;
+  }
+  .menu-wide {
+    flex-direction: column;
+    max-height: none;
+  }
+  .menu-side {
+    padding: 1.2rem 0 0;
+    border-left: 0;
+    border-top: 0.15rem dashed var(--line);
+  }
+}
+/* The heading of a menu: a slanted strip that starts at the panel's edge. */
+.menu h2 {
+  margin: 0 0 0.3rem -1.75rem;
+  font: 1.6rem/1.2 var(--display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.menu h2 span {
+  display: inline-block;
+  padding: 0.3rem 2.2rem 0.3rem 1.75rem;
+  background: var(--amber);
+  color: var(--ink);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 1rem) 100%, 0 100%);
+}
+.menu h3 {
+  margin: 0 0 0.8rem;
+  color: var(--amber);
+  font: 1rem/1.2 var(--display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.menu p {
+  margin: 0;
+}
+.menu-tagline {
+  color: var(--paper);
+}
+.menu-note,
+.menu-score {
+  color: var(--dim);
+  font-size: 0.85rem;
+}
+.menu-score {
+  font-size: 1rem;
+}
+/* Rows that come and go together; laid out as if they stood in the panel themselves. */
+.menu-group {
+  display: contents;
+}
+.menu-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.menu-row > label,
+.menu-label {
+  flex: 0 0 6.2rem;
+  color: var(--dim);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+.menu-row output {
+  flex: 0 0 2.8rem;
+  font: 0.95rem var(--display);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* What has the keyboard: a bright line round it, clear of the amber of what is chosen. */
+.menu :focus-visible {
+  outline: 0.22rem solid var(--focus);
+  outline-offset: 0.2rem;
+}
+
+.menu button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.55rem 1.1rem;
+  border: var(--edge);
+  border-radius: 0.7rem;
+  background: var(--raised);
+  box-shadow:
+    inset 0 0.125rem 0 rgba(255, 255, 255, 0.18),
+    0 0.25rem 0 var(--ink);
+  color: var(--paper);
+  font: 1rem/1.3 var(--display);
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition:
+    transform 0.06s,
+    box-shadow 0.06s;
+}
+.menu button:hover {
+  background: #48557b;
+}
+.menu button:active {
+  transform: translateY(0.2rem);
+  box-shadow:
+    inset 0 0.125rem 0 rgba(255, 255, 255, 0.18),
+    0 0.05rem 0 var(--ink);
+}
+.menu button.primary {
+  background: linear-gradient(var(--amber-light), var(--amber) 60%);
+  box-shadow:
+    inset 0 0.125rem 0 rgba(255, 255, 255, 0.55),
+    0 0.25rem 0 var(--ink);
+  color: var(--ink);
+}
+.menu button.primary:hover {
+  background: linear-gradient(#ffe38e, #ffc54d 60%);
+}
+/* Off for a moment, such as those under the results while the last shots are still being fired. */
+.menu button:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.menu button.big {
+  padding: 0.7rem 1.4rem;
+  font-size: 1.45rem;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.menu button kbd {
+  margin-left: 0.3rem;
+  text-transform: none;
+}
+.menu-buttons {
+  display: flex;
+  gap: 0.75rem;
+  /* At the foot of the panel, however long the list beside it. */
+  margin-top: auto;
+  padding-top: 0.4rem;
+  /* Room for the shadow the buttons stand on. */
+  padding-bottom: 0.25rem;
+}
+.menu-buttons .primary {
+  flex: 1 1 0;
+}
+.menu-narrow > button {
+  flex: none;
+  margin-bottom: 0.15rem;
+}
+
+.menu input[type='text'] {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0.5rem 0.7rem;
+  border: 0.15rem solid var(--ink);
+  border-radius: 0.55rem;
+  background: var(--sunk);
+  box-shadow: inset 0 0.15rem 0 rgba(0, 0, 0, 0.4);
+  color: var(--paper);
+  font: 600 1rem var(--body);
+}
+.menu input[type='text']::placeholder {
+  color: #6c7692;
+}
+.menu-row button {
+  padding: 0.4rem 0.8rem;
+  font-size: 0.9rem;
+}
+
+/* A slider: a sunk track that fills with amber up to a chunky knob. */
+.menu input[type='range'] {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 1.6rem;
+  margin: 0;
+  border-radius: 0.5rem;
+  background: none;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+.menu input[type='range']::-webkit-slider-runnable-track {
+  box-sizing: border-box;
+  height: 0.8rem;
+  border: 0.15rem solid var(--ink);
+  border-radius: 0.5rem;
+  background: linear-gradient(
+    to right,
+    var(--amber) var(--fill, 50%),
+    var(--sunk) var(--fill, 50%)
+  );
+}
+.menu input[type='range']::-webkit-slider-thumb {
+  box-sizing: border-box;
+  width: 1.15rem;
+  height: 1.5rem;
+  margin-top: -0.5rem;
+  border: 0.15rem solid var(--ink);
+  border-radius: 0.4rem;
+  background: var(--paper);
+  box-shadow: 0 0.15rem 0 var(--ink);
+  -webkit-appearance: none;
+  appearance: none;
+}
+.menu input[type='range']::-moz-range-track {
+  box-sizing: border-box;
+  height: 0.8rem;
+  border: 0.15rem solid var(--ink);
+  border-radius: 0.5rem;
+  background: var(--sunk);
+}
+.menu input[type='range']::-moz-range-progress {
+  height: 0.5rem;
+  border-radius: 0.5rem 0 0 0.5rem;
+  background: var(--amber);
+}
+.menu input[type='range']::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 1.15rem;
+  height: 1.5rem;
+  border: 0.15rem solid var(--ink);
+  border-radius: 0.4rem;
+  background: var(--paper);
+  box-shadow: 0 0.15rem 0 var(--ink);
+}
+
+.menu-new-world {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 0.9rem 0 1.05rem;
+  border-top: 0.15rem dashed var(--line);
+  border-bottom: 0.15rem dashed var(--line);
+}
+
+/* A row of options of which one is chosen: sunk until picked, then raised and amber. */
+.menu-choice {
+  display: flex;
+  flex: 1 1 0;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.menu-choice label {
+  flex: 1 1 0;
+  min-width: 0;
+  cursor: pointer;
+}
+/* The radio button itself is hidden; its label is drawn as a block. */
+.menu-choice input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.menu-choice span {
+  display: block;
+  padding: 0.4rem 0.4rem;
+  border: 0.15rem solid var(--ink);
+  border-radius: 0.55rem;
+  background: var(--sunk);
+  box-shadow: inset 0 0.15rem 0 rgba(0, 0, 0, 0.4);
+  color: var(--dim);
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+  transition: transform 0.08s;
+}
+.menu-choice label:hover span {
+  color: var(--paper);
+}
+.menu-choice input:checked + span {
+  transform: translateY(-0.12rem);
+  background: linear-gradient(var(--amber-light), var(--amber) 60%);
+  box-shadow:
+    inset 0 0.125rem 0 rgba(255, 255, 255, 0.5),
+    0 0.2rem 0 var(--ink);
+  color: var(--ink);
+}
+.menu-choice input:focus-visible + span {
+  outline: 0.22rem solid var(--focus);
+  outline-offset: 0.15rem;
+}
+/* The two ways to play, as cards. */
+.menu-cards {
+  flex: none;
+  gap: 0.75rem;
+  padding-bottom: 0.2rem;
+}
+.menu-cards span {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 0.8rem;
+  padding: 0.7rem 0.9rem;
+  border-width: 0.1875rem;
+  border-radius: 0.8rem;
+  text-align: left;
+}
+.menu-cards .sign {
+  grid-row: 1 / 3;
+  width: 2.5rem;
+  height: 2.5rem;
+}
+.menu-cards b {
+  font: 1.25rem/1.15 var(--display);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.menu-cards small {
+  font-size: 0.8rem;
+  font-weight: 600;
+  opacity: 0.85;
+}
+.menu-cards input:checked + span {
+  transform: translateY(-0.15rem);
+  box-shadow:
+    inset 0 0.125rem 0 rgba(255, 255, 255, 0.5),
+    0 0.3rem 0 var(--ink);
+}
+
+.menu-check {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.menu-check input {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  border: 0.15rem solid var(--ink);
+  border-radius: 0.4rem;
+  background: var(--sunk);
+  box-shadow:
+    inset 0 0.15rem 0 rgba(0, 0, 0, 0.4),
+    0 0 0 0.1rem var(--line);
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+.menu-check input:checked {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 12.5l4.500 4.500L19 7.500' fill='none' stroke='%23141824' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+      center / 85% no-repeat,
+    var(--amber);
+  box-shadow: none;
+}
+
+/* --- The end of a round ------------------------------------------------------ */
+
+.results-headline {
+  color: var(--amber);
+  font: 2rem/1.15 var(--display);
+  letter-spacing: 0.02em;
+}
+.results-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0 0.3rem;
+  font-variant-numeric: tabular-nums;
+}
+.results-table th {
+  padding: 0 0.7rem;
+  color: var(--dim);
+  font: 0.72rem var(--display);
+  letter-spacing: 0.08em;
+  text-align: right;
+  text-transform: uppercase;
+}
+.results-table th:nth-child(2),
+.results-table td:nth-child(2) {
+  text-align: left;
+}
+.results-table td {
+  padding: 0.4rem 0.7rem;
+  background: var(--sunk);
+  font-weight: 600;
+  text-align: right;
+}
+.results-table td:nth-child(2) {
+  display: flex;
+  align-items: center;
+  font-weight: 700;
+}
+.results-table td:nth-child(3) {
+  font: 1.1rem var(--display);
+}
+.results-table td:first-child {
+  width: 1.4rem;
+  border-radius: 0.5rem 0 0 0.5rem;
+  color: var(--dim);
+  font: 1rem var(--display);
+  text-align: center;
+}
+.results-table td:last-child {
+  border-radius: 0 0.5rem 0.5rem 0;
+}
+.results-table td.place .sign {
+  display: block;
+  width: 1.3rem;
+  height: 1.3rem;
+  margin: 0 auto;
+  color: var(--amber);
+}
+.results-table tr.you td {
+  background: var(--amber);
+  color: var(--ink);
+}
+.results-table tr.you td.place,
+.results-table tr.you td.place .sign {
+  color: var(--ink);
+}
+
+/* --- While a world is being built -------------------------------------------- */
+
+.hud-loading {
+  position: fixed;
+  inset: 0;
+  /* Over everything else, the menus included. */
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2.2rem;
+  padding: 1.5rem;
+  /* Sky over a strip of ground made of blocks. */
+  background:
+    repeating-linear-gradient(90deg, rgba(20, 40, 10, 0.16) 0 0.15rem, transparent 0.15rem 3.5rem)
+      bottom / 100% 20% no-repeat,
+    linear-gradient(#49a4e8, #a9defa 80%, #7cc254 80%, #7cc254 83%, #5c9f40 83%);
+  text-align: center;
+}
+.hud-loading .logo {
+  font-size: 1.15rem;
+}
+.hud-loading p {
+  min-height: 1.3em;
+  margin: 0;
+  max-width: 44rem;
+  color: #fff;
+  font: 1.35rem/1.3 var(--display);
+  letter-spacing: 0.03em;
+  text-wrap: balance;
+  -webkit-text-stroke-width: 0.28em;
+}
+/* Blocks that hop one after another. */
+.loading-bar {
+  display: flex;
+  gap: 0.5rem;
+}
+.loading-bar i {
+  box-sizing: border-box;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: var(--edge);
+  border-radius: 0.3rem;
+  background: var(--amber);
+  box-shadow:
+    inset -0.2rem -0.2rem 0 rgba(0, 0, 0, 0.2),
+    inset 0.15rem 0.15rem 0 rgba(255, 255, 255, 0.45);
+  animation: loading-hop 1s ease-in-out infinite;
+}
+.loading-bar i:nth-child(2) {
+  animation-delay: 0.1s;
+}
+.loading-bar i:nth-child(3) {
+  animation-delay: 0.2s;
+}
+.loading-bar i:nth-child(4) {
+  animation-delay: 0.3s;
+}
+.loading-bar i:nth-child(5) {
+  animation-delay: 0.4s;
+}
+@keyframes loading-hop {
+  0%,
+  50%,
+  100% {
+    translate: 0 0;
+  }
+  25% {
+    translate: 0 -0.9rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-toast.showing,
+  .hud-weapon.gained,
+  .hud-score b.bump,
+  .arcade-time.ending,
+  .arcade-health.low .heart,
+  .arcade-health.healed,
+  .arcade-banner.in b,
+  .arcade-banner.warn.in b,
+  .arcade-feed div,
+  .logo-block,
+  .loading-bar i {
+    animation: none;
+  }
+}

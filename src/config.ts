@@ -524,6 +524,28 @@ export const config = {
     /** How quickly the camera swings round behind the gun with keyboard aim. Higher is tighter. */
     keyAimCameraSharpness: 7,
     /**
+     * Keyboard aim: the gun follows an enemy near its line by itself, and with none it
+     * raises the barrel for the range to whatever it points at. L switches it.
+     */
+    aimAssist: true,
+    /**
+     * The gun picks up an enemy within this many degrees of its line and this many blocks,
+     * and keeps one that goes out of view for `lockGrace` seconds. A tap of a turning key
+     * moves on to the next enemy within `lockSwitchArc` degrees on that side.
+     */
+    lockCone: 18,
+    lockRange: 90,
+    lockGrace: 0.8,
+    lockSwitchArc: 120,
+    /**
+     * With no enemy followed the barrel is set for what the gun points at: the first thing
+     * in its line, looking down to reach level ground `assistRange` blocks out, between
+     * `assistNearest` and `assistFarthest` blocks away.
+     */
+    assistRange: 40,
+    assistNearest: 6,
+    assistFarthest: 80,
+    /**
      * Mouse aim: a shot that would be stopped more than this many blocks short of what the
      * crosshair is on is aimed through the crosshair at the thing in its way instead. Never
      * nearer than `aimNearest` blocks beyond the tank.
@@ -630,6 +652,129 @@ export const config = {
     /** Frame rate is measured over this many seconds, twice at most; below `minFps` the quality drops a level. */
     probeSeconds: 3,
     minFps: 45,
+  },
+  /**
+   * Arcade mode: a timed fight between tanks in a ring around the village.
+   * Most kills wins; blocks destroyed settle a tie.
+   */
+  arcade: {
+    /**
+     * Radius of the arena around the middle of the world, in blocks: the village,
+     * the hills around it and the near bank of the valley. Applies from the next round.
+     */
+    arenaRadius: 140,
+    /** Seconds a tank may spend outside the arena before it takes damage, and the damage per second after that. */
+    outsideGrace: 5,
+    outsideDamage: 25,
+    health: 100,
+    /** Seconds before a destroyed tank comes back, and how long nothing can hurt it after that. */
+    respawnSeconds: 3,
+    shieldSeconds: 2.5,
+    /** Seconds everyone waits at the start of a round. */
+    countdownSeconds: 3,
+    /** Damage to a tank at the centre of each weapon's blast. It falls away to nothing at the blast's edge. */
+    damageCannon: 26,
+    damageMachineGun: 3,
+    damageMortar: 50,
+    damageRockets: 14,
+    damageMegaBomb: 150,
+    /** A blast reaches tanks out to this multiple of its radius. */
+    splashScale: 1.15,
+    /** Height of what a shell can hit: the hull and the turret on it, in blocks. */
+    hitHeight: 2.9,
+    /** Tanks cannot drive closer to each other than this, middle to middle. */
+    tankSpacing: 4.6,
+    /** Crates on the ground at once, seconds before a taken one is replaced, and how close a tank must come to take one. */
+    crates: 9,
+    crateRespawn: 10,
+    crateReach: 3.4,
+    /** Shots in a crate of each kind. A rocket shot is a whole salvo. */
+    ammoMortar: 4,
+    ammoRockets: 2,
+    ammoMegaBomb: 1,
+    /** Of ten crates, how many hold each weapon. */
+    shareMortar: 4,
+    shareRockets: 4,
+    shareMegaBomb: 2,
+    /**
+     * A tank destroyed by another leaves a heart where it stood: the health it gives
+     * back to a tank that drives over it, and the seconds it lies there before it is gone.
+     */
+    repairHealth: 40,
+    repairSeconds: 20,
+    /** Tanks start, and come back, about this fraction of the way from the middle to the edge. */
+    spawnRing: 0.55,
+    /**
+     * The respawn key puts a tank only on ground no more than this many blocks below the
+     * middle of the arena: lower than that is the valley, which it cannot climb out of.
+     */
+    unstickMaxDrop: 4,
+    /** Seconds before the respawn key works again. */
+    unstickCooldown: 5,
+    /** Seconds a line stays in the list of who destroyed whom. */
+    feedSeconds: 6,
+    /** The blast a tank goes up in when it is destroyed. It hurts no one. */
+    wreckRadius: 3,
+    wreckPower: 2.2,
+    /** How far the edge of the radar is from the player, in blocks. */
+    radarRange: 150,
+    wallColor: '#ff5a3c',
+    /** Height of the wall of light around the arena, in blocks, and how see-through it is. */
+    wallHeight: 58,
+    wallOpacity: 0.5,
+  },
+  /** How the computer's tanks drive and fight. The three numbers in a row are for easy, normal and hard. */
+  bots: {
+    /** How far a shot may stray, as a fraction of the distance to the target. */
+    aimErrorEasy: 0.11,
+    aimErrorNormal: 0.065,
+    aimErrorHard: 0.025,
+    /** Seconds between picking a target and the first shot at it. */
+    reactionEasy: 1.6,
+    reactionNormal: 0.9,
+    reactionHard: 0.35,
+    /** Longest extra wait between shots, in seconds. */
+    hesitationEasy: 2.2,
+    hesitationNormal: 1,
+    hesitationHard: 0.25,
+    /** They close in when further from their target than `farRange`, back off inside `nearRange`, and circle in between. */
+    nearRange: 16,
+    farRange: 38,
+    /** They do not shoot at anything further away than this. */
+    maxRange: 85,
+    /** The gun must be within this many degrees of its aim before they fire. */
+    aimTolerance: 3,
+    /** How far ahead they look for something in the way, in blocks. */
+    lookAhead: 7,
+    /**
+     * They will not drive off a drop deeper than `maxDrop` blocks, nor down a slope that
+     * falls more than `maxDescent` over the distance they look ahead: into the valley, say,
+     * or a mega bomb's crater, which a tank cannot climb back out of.
+     */
+    maxDrop: 3,
+    maxDescent: 5,
+    /** A bot that has moved less than `stuckDistance` in `stuckSeconds` while trying to drive backs out. */
+    stuckSeconds: 1.5,
+    stuckDistance: 1.2,
+    /** After backing out this many times in a row it is put back on open ground, as the respawn key does. */
+    stuckLimit: 3,
+    /**
+     * A bot in a crater moves about without getting out. One that has been `trappedDepth`
+     * blocks or more below the ground around it for `trappedSeconds`, wanting to drive,
+     * without getting `trappedDistance` blocks from where it began is put back on open
+     * ground too.
+     */
+    trappedSeconds: 6,
+    trappedDistance: 12,
+    trappedDepth: 1.5,
+    /** They go for a crate that is nearer than this when they have no special weapon. */
+    crateRange: 45,
+    /** Below this fraction of full health, they go for a heart that is nearer than `repairRange`. */
+    repairBelow: 0.6,
+    repairRange: 45,
+    /** Seconds a bot keeps trying for a crate before deciding it cannot get there, and how long it then leaves crates alone. */
+    cratePatience: 12,
+    crateSulk: 15,
   },
   debug: {
     /** Updates per second of the text readout. */

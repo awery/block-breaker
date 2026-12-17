@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { config, type WeaponConfig } from '../config';
+import { config, weaponKeys, type WeaponConfig } from '../config';
 import type { Particles } from '../fx/particles';
 import { angleDelta, DEG, moveToward } from '../util/angles';
 import { blocks } from '../world/blocks';
@@ -13,7 +13,7 @@ import {
   type TankState,
 } from './controller';
 import { launchPitch } from './ballistics';
-import { TankModel } from './model';
+import { TankModel, type TankColors } from './model';
 
 /** How many times the aim is corrected for where the muzzle ends up. */
 const AIM_PASSES = 3;
@@ -100,12 +100,18 @@ export class Tank {
   /** Turret rotation relative to the hull, and barrel elevation, in radians. */
   turretYaw = 0;
   barrelPitch = 0;
-  /** The weapon the gun is laid for: its shell speed and drop, and whether it lobs. */
-  weapon: WeaponConfig = config.cannon;
+  /** See `weapon`. */
+  private fitted: WeaponConfig = config.cannon;
+
+  /**
+   * How far the gun is from where it was last told to point, in radians: the
+   * larger of the turret's and the barrel's error. For knowing when to fire.
+   */
+  aimOff = Infinity;
 
   /** Positioned and tilted each frame; holds the model. */
   readonly group = new THREE.Group();
-  private model = new TankModel();
+  private model: TankModel;
 
   /** Set by `centerTurret`: the turret is on its way back to straight ahead. */
   private centering = false;
@@ -128,12 +134,41 @@ export class Tank {
   private readonly dustColor = new THREE.Color();
   private readonly dustTint = new THREE.Color();
 
-  constructor(scene: THREE.Scene) {
+  /** @param colors paints that differ from the config's, to tell this tank from the others */
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly colors: TankColors = {},
+  ) {
+    this.model = new TankModel(colors);
     this.group.rotation.order = 'YXZ';
     this.aimFrame.rotation.order = 'YXZ';
     this.group.add(this.model.root);
     scene.add(this.group);
     this.previous = this.pose();
+  }
+
+  /**
+   * The weapon the tank carries: the gun on its turret is that weapon's, and
+   * it is laid for that weapon's shell speed and drop, and whether it lobs.
+   */
+  get weapon(): WeaponConfig {
+    return this.fitted;
+  }
+
+  set weapon(weapon: WeaponConfig) {
+    if (weapon === this.fitted) return;
+    this.fitted = weapon;
+    this.model.setGun(this.gunIndex());
+    // The new gun slides out into place.
+    this.barrelKick = config.tank.recoilBarrel;
+  }
+
+  /** Which of the model's guns goes with the weapon carried. One that is no weapon of the game's gets the cannon. */
+  private gunIndex(): number {
+    return Math.max(
+      0,
+      weaponKeys.findIndex((key) => config[key] === this.fitted),
+    );
   }
 
   /** Put the tank at rest on the ground at a point, facing along `yaw`. */
@@ -142,6 +177,8 @@ export class Tank {
     this.turretYaw = 0;
     this.barrelPitch = 0;
     this.centering = false;
+    this.aimOff = Infinity;
+    this.barrelKick = this.kickX = this.kickZ = 0;
     this.previous = this.pose();
   }
 
@@ -154,13 +191,16 @@ export class Tank {
   /**
    * One fixed step: drive, then move the turret and barrel. `aim` is a point in
    * the world to turn towards (mouse aim), the aiming keys that are held
-   * (keyboard aim), or null to hold still.
+   * (keyboard aim), or null to hold still. With the aiming keys, `range` is a
+   * point the barrel raises itself to reach while it is not being raised by
+   * hand; the turret is left to the keys.
    */
   update(
     controls: TankControls,
     aim: THREE.Vector3 | TurretKeys | null,
     world: World,
     stepSeconds: number,
+    range: THREE.Vector3 | null = null,
   ): void {
     this.previous = this.pose();
     stepTank(this.state, controls, world, stepSeconds);
@@ -169,8 +209,11 @@ export class Tank {
     this.trackTravel[0] += (speed - yawRate * this.model.trackOffset) * stepSeconds;
     this.trackTravel[1] += (speed + yawRate * this.model.trackOffset) * stepSeconds;
     if (aim instanceof THREE.Vector3) this.aimAt(aim, stepSeconds);
-    else if (aim) this.aimWithKeys(aim, stepSeconds);
-    else this.keepBarrelInRange(stepSeconds);
+    else {
+      this.aimOff = Infinity;
+      if (aim) this.aimWithKeys(aim, stepSeconds, range);
+      else this.keepBarrelInRange(stepSeconds);
+    }
 
     const settle = Math.exp(-config.tank.recoilRecovery * stepSeconds);
     this.barrelKick *= settle;
@@ -190,6 +233,7 @@ export class Tank {
     // A gun pointing up pushes the hull down, not back.
     const level = Math.cos(this.barrelPitch);
     this.barrelKick = Math.max(this.barrelKick, t.recoilBarrel * Math.min(1, scale));
+    this.model.nextTube();
     // The side facing the target lifts.
     this.kickZ += t.recoilHull * along * level * scale;
     this.kickX += t.recoilHull * across * level * scale;
@@ -237,12 +281,24 @@ export class Tank {
     this.centering = true;
   }
 
+  /** Whether the turret is on its way back to straight ahead, after `centerTurret`. */
+  get isCentering(): boolean {
+    return this.centering;
+  }
+
   /** Throw the model away and build it again from the current config. */
   rebuildModel(): void {
     this.group.remove(this.model.root);
     this.model.dispose();
-    this.model = new TankModel();
+    this.model = new TankModel(this.colors);
+    this.model.setGun(this.gunIndex());
     this.group.add(this.model.root);
+  }
+
+  /** Take the tank out of the scene for good. */
+  dispose(): void {
+    this.scene.remove(this.group);
+    this.model.dispose();
   }
 
   /** Draw the tank between its last two steps. */
@@ -359,13 +415,19 @@ export class Tank {
     };
   }
 
-  private aimWithKeys(keys: TurretKeys, stepSeconds: number): void {
+  private aimWithKeys(keys: TurretKeys, stepSeconds: number, range: THREE.Vector3 | null): void {
     const t = config.tank;
     const c = config.controls;
     const [min, max] = this.pitchLimits();
+    // Level, or as near level as the weapon allows.
+    const rest = THREE.MathUtils.clamp(0, min, max);
     if (keys.turn !== 0 || keys.raise !== 0) {
       this.centering = false;
       this.turretYaw += keys.turn * c.keyAimTurnRate * DEG * stepSeconds;
+    }
+    if (this.centering) {
+      const turn = angleDelta(this.turretYaw, 0);
+      this.turretYaw += moveToward(0, turn, t.turretTurnRate * DEG * stepSeconds);
     }
     if (keys.raise !== 0 && this.barrelPitch >= min && this.barrelPitch <= max) {
       this.barrelPitch = THREE.MathUtils.clamp(
@@ -373,17 +435,25 @@ export class Tank {
         min,
         max,
       );
+    } else if (range && keys.raise === 0) {
+      // The barrel sets itself for the range; which way the turret faces is the keys' business.
+      this.solveAim(range);
+      this.barrelPitch = moveToward(
+        this.barrelPitch,
+        this.wantedPitch,
+        t.barrelPitchRate * DEG * stepSeconds,
+      );
     } else if (this.centering) {
-      // Level, or as near level as the weapon allows.
-      const rest = THREE.MathUtils.clamp(0, min, max);
-      const turn = angleDelta(this.turretYaw, 0);
-      this.turretYaw += moveToward(0, turn, t.turretTurnRate * DEG * stepSeconds);
       this.barrelPitch = moveToward(this.barrelPitch, rest, t.barrelPitchRate * DEG * stepSeconds);
-      if (Math.abs(angleDelta(this.turretYaw, 0)) < CENTERED && this.barrelPitch === rest) {
-        this.centering = false;
-      }
     } else {
       this.keepBarrelInRange(stepSeconds);
+    }
+    if (
+      this.centering &&
+      Math.abs(angleDelta(this.turretYaw, 0)) < CENTERED &&
+      (range !== null || this.barrelPitch === rest)
+    ) {
+      this.centering = false;
     }
   }
 
@@ -397,6 +467,10 @@ export class Tank {
       this.barrelPitch,
       this.wantedPitch,
       t.barrelPitchRate * DEG * stepSeconds,
+    );
+    this.aimOff = Math.max(
+      Math.abs(angleDelta(this.turretYaw, this.wantedYaw)),
+      Math.abs(this.barrelPitch - this.wantedPitch),
     );
   }
 

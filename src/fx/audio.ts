@@ -99,14 +99,32 @@ export class Sound {
     else if (this.context.state === 'suspended') void this.context.resume();
   }
 
-  /** A weapon firing. */
-  fire(weapon: WeaponKey): void {
+  /** A weapon firing, `distance` blocks away: 0 for the player's own gun. */
+  fire(weapon: WeaponKey, distance = 0): void {
+    const now = this.begin();
+    if (now === null) return;
+    const { halfDistance, soundSpeed } = config.audio;
+    const start = now + (soundSpeed > 0 ? distance / soundSpeed : 0);
+    const loudness = 1 / (1 + distance / Math.max(1, halfDistance));
+    for (const [kind, fromHz, toHz, seconds, level, delay = 0] of FIRE_SOUNDS[weapon]) {
+      if (kind === 'tone') this.tone(start + delay, fromHz, toHz, seconds, level * loudness);
+      else this.roar(start + delay, fromHz, toHz, seconds, level * loudness);
+    }
+  }
+
+  /** A short rising chime, for picking something up or a round starting. */
+  chime(): void {
     const start = this.begin();
     if (start === null) return;
-    for (const [kind, fromHz, toHz, seconds, level, delay = 0] of FIRE_SOUNDS[weapon]) {
-      if (kind === 'tone') this.tone(start + delay, fromHz, toHz, seconds, level);
-      else this.roar(start + delay, fromHz, toHz, seconds, level);
-    }
+    this.tone(start, 520, 780, 0.09, 0.22);
+    this.tone(start + 0.09, 780, 1040, 0.14, 0.22);
+  }
+
+  /** A short low beep, for each second of a countdown. */
+  beep(): void {
+    const start = this.begin();
+    if (start === null) return;
+    this.tone(start, 440, 440, 0.12, 0.2);
   }
 
   /**

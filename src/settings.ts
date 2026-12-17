@@ -1,4 +1,12 @@
+import { difficulties, type Difficulty } from './arcade/bot';
 import { config, qualityLevels, qualityPresets, type Quality } from './config';
+
+/** What Play starts: the open world with nothing to do but break it, or a timed fight against other tanks. */
+export const gameModes = ['free', 'arcade'] as const;
+export type GameMode = (typeof gameModes)[number];
+/** The lengths of an arcade round on offer, in minutes, and the numbers of tanks to fight. */
+export const roundLengths = [2, 3, 5] as const;
+export const botCounts = [3, 5, 7] as const;
 
 /** What the player can change in the settings menu. Kept between visits. */
 export interface Settings {
@@ -13,8 +21,15 @@ export interface Settings {
    */
   qualityChosen: boolean;
   keyboardAim: boolean;
+  /** Keyboard aim: whether the gun follows enemies and raises itself. */
+  aimAssist: boolean;
   /** Whether the debug panel and readout are showing. */
   debug: boolean;
+  mode: GameMode;
+  /** An arcade round: its length in minutes, the number of bots, and how well they fight. */
+  roundMinutes: number;
+  bots: number;
+  difficulty: Difficulty;
 }
 
 export const SETTINGS_KEY = 'block-breaker-tank.settings';
@@ -44,7 +59,12 @@ export function defaultSettings(): Settings {
     quality: 'high',
     qualityChosen: false,
     keyboardAim: config.controls.keyboardAim,
+    aimAssist: config.controls.aimAssist,
     debug: false,
+    mode: 'free',
+    roundMinutes: 3,
+    bots: 5,
+    difficulty: 'normal',
   };
 }
 
@@ -82,7 +102,16 @@ export function loadSettings(store: Store | null): Settings {
     settings.qualityChosen = true;
   }
   if (typeof saved.keyboardAim === 'boolean') settings.keyboardAim = saved.keyboardAim;
+  if (typeof saved.aimAssist === 'boolean') settings.aimAssist = saved.aimAssist;
   if (typeof saved.debug === 'boolean') settings.debug = saved.debug;
+  if (gameModes.includes(saved.mode as GameMode)) settings.mode = saved.mode as GameMode;
+  if ((roundLengths as readonly unknown[]).includes(saved.roundMinutes)) {
+    settings.roundMinutes = saved.roundMinutes as number;
+  }
+  if ((botCounts as readonly unknown[]).includes(saved.bots)) settings.bots = saved.bots as number;
+  if (difficulties.includes(saved.difficulty as Difficulty)) {
+    settings.difficulty = saved.difficulty as Difficulty;
+  }
   return settings;
 }
 
@@ -99,6 +128,7 @@ export function applySettings(settings: Settings): void {
   config.audio.volume = settings.volume;
   config.chaseCamera.sensitivity = settings.sensitivity;
   config.controls.keyboardAim = settings.keyboardAim;
+  config.controls.aimAssist = settings.aimAssist;
   Object.assign(config.render, qualityPresets[settings.quality]);
 }
 

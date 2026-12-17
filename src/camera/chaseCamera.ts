@@ -3,7 +3,7 @@ import { config } from '../config';
 import type { Pointer } from '../input/pointer';
 import { angleDelta, DEG } from '../util/angles';
 import { blocks } from '../world/blocks';
-import { raycastVoxels } from '../world/raycast';
+import { raycastVoxels, type LineTest } from '../world/raycast';
 import type { World } from '../world/world';
 
 /** The camera never comes closer to its pivot than this, even when squeezed against a wall. */
@@ -46,12 +46,17 @@ export class ChaseCamera {
     private readonly pointer: Pointer,
   ) {}
 
-  /** Jump straight behind something at `target` that faces along `facingYaw` (tank convention: 0 looks down +Z). */
-  reset(target: THREE.Vector3, facingYaw: number): void {
+  /**
+   * Jump straight behind something at `target` that faces along `facingYaw` (tank
+   * convention: 0 looks down +Z). The distance chosen with the wheel goes back to
+   * the usual one, unless `keepDistance` is set.
+   */
+  reset(target: THREE.Vector3, facingYaw: number, keepDistance = false): void {
     const c = config.chaseCamera;
     this.yaw = facingYaw + Math.PI;
     this.pitch = -c.startLookDown * DEG;
-    this.wantedDistance = this.distance = c.distance;
+    if (!keepDistance) this.wantedDistance = c.distance;
+    this.distance = this.wantedDistance;
     this.fov = config.render.fov;
     this.pivot.copy(target).setY(target.y + c.pivotHeight);
   }
@@ -150,9 +155,10 @@ export class ChaseCamera {
    * The point in the world under the crosshair. The search starts level with
    * `from` (the tank), so things between the camera and the tank are ignored.
    * With nothing under the crosshair it is a point on the line of sight
-   * `skyAimDistance` beyond the tank.
+   * `skyAimDistance` beyond the tank. `meets` says what there is to aim at
+   * besides blocks: other tanks.
    */
-  getAimPoint(world: World, from: THREE.Vector3): THREE.Vector3 {
+  getAimPoint(world: World, from: THREE.Vector3, meets: LineTest | null = null): THREE.Vector3 {
     const c = config.chaseCamera;
     const eye = this.camera.position;
     const skip = Math.max(0, this.toTarget.copy(from).sub(eye).dot(this.forward));
@@ -169,8 +175,20 @@ export class ChaseCamera {
       this.forward.z,
       c.maxAimDistance,
     );
+    const reach = hit ? hit.distance : c.maxAimDistance;
+    const met = meets
+      ? meets(
+          startX,
+          startY,
+          startZ,
+          startX + this.forward.x * reach,
+          startY + this.forward.y * reach,
+          startZ + this.forward.z * reach,
+        )
+      : null;
     // Looking at the sky: somewhere on the line of sight for the gun to be laid on.
-    const distance = hit ? hit.distance : c.skyAimDistance;
+    let distance = hit ? hit.distance : c.skyAimDistance;
+    if (met !== null) distance = met * reach;
     return this.aim.set(
       startX + this.forward.x * distance,
       startY + this.forward.y * distance,
