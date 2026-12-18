@@ -545,7 +545,9 @@ describe('tank and terrain', () => {
       }
       expect(Number.isFinite(state.x + state.y + state.z + state.yaw)).toBe(true);
     }
-    expect(worstSink).toBeLessThanOrEqual(0);
+    // The hull lies on the ground under its probes. Going up a flight of steps, as a road up a
+    // hill is, the lip of a step between two probes stands a little proud of it for a moment.
+    expect(worstSink).toBeLessThan(0.25);
     expect(moved).toBeGreaterThan(150);
   });
 });
@@ -571,6 +573,45 @@ describe('respawn', () => {
         for (let x = (z % 2) * 2; x < 96; x += 4) raise(w, x, z, x, z, 5);
     });
     expect(findRespawnSpot(world, 48, 48)).toBeNull();
+  });
+
+  it('takes the land itself, not a roof or the top of a stack', () => {
+    // Sheet roofing a block thick over everything but one corner: level, open, and not ground.
+    const world = flatWorld((w) => {
+      for (let z = 0; z < w.sizeZ; z++) {
+        for (let x = 0; x < w.sizeX; x++) {
+          if (x < 64 || z < 64) w.setBlock(x, GROUND, z, Block.Sheet);
+        }
+      }
+    });
+    const spot = findRespawnSpot(world, 30, 30);
+    expect(spot).not.toBeNull();
+    expect(Math.min(spot!.x, spot!.z)).toBeGreaterThan(64);
+    expect(tankOn(world, spot!.x, spot!.z).y).toBe(GROUND);
+    // Paving is ground as much as earth and rock are.
+    const paved = flatWorld((w) => {
+      for (let z = 0; z < w.sizeZ; z++) {
+        for (let x = 0; x < w.sizeX; x++) w.setBlock(x, GROUND - 1, z, Block.Asphalt);
+      }
+    });
+    const near = findRespawnSpot(paved, 30, 30);
+    expect(Math.hypot(near!.x - 30, near!.z - 30)).toBeLessThan(config.tank.respawnMinDistance + 2);
+  });
+
+  it('takes dry land, not the bed of the sea', () => {
+    // Sea over the near half of the world, its bed as level as the land.
+    const world = flatWorld((w) => {
+      for (let z = 0; z < 48; z++) {
+        for (let x = 0; x < w.sizeX; x++) w.fillColumn(x, z, GROUND - 6, GROUND, Block.Air);
+      }
+    });
+    const onTheBed = findRespawnSpot(world, 48, 20);
+    expect(onTheBed!.z).toBeLessThan(40);
+    world.waterLevel = GROUND - 2;
+    const spot = findRespawnSpot(world, 48, 20);
+    expect(spot).not.toBeNull();
+    expect(spot!.z).toBeGreaterThan(48);
+    expect(tankOn(world, spot!.x, spot!.z).y).toBe(GROUND);
   });
 });
 

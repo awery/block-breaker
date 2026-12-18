@@ -1,4 +1,5 @@
 import { config } from '../config';
+import { blocks } from '../world/blocks';
 import type { Spot } from './bot';
 
 /** The weapons that come in crates, by their place in `weaponKeys`, with the config values that go with each. */
@@ -29,6 +30,20 @@ export interface Crate extends Spot {
 
 interface Ground {
   surfaceHeight(x: number, z: number): number;
+  getBlock(x: number, y: number, z: number): number;
+}
+
+/**
+ * The height of the land in a column: the top of the highest thing there that a tank
+ * cannot drive through. A crate rests on that: under the leaves of a tree, where a tank
+ * can get to it, and not on top of them.
+ */
+export function landHeight(ground: Ground, x: number, z: number): number {
+  const column = Math.floor(x);
+  const row = Math.floor(z);
+  let y = ground.surfaceHeight(column, row);
+  while (y > 0 && !blocks[ground.getBlock(column, y - 1, row)].obstructs) y--;
+  return y;
 }
 
 /**
@@ -58,7 +73,7 @@ export class Crates {
    */
   update(stepSeconds: number, ground: Ground, place: () => Spot | null): void {
     for (const crate of this.crates) {
-      crate.y = ground.surfaceHeight(Math.floor(crate.x), Math.floor(crate.z));
+      crate.y = landHeight(ground, crate.x, crate.z);
     }
     for (let i = this.waits.length - 1; i >= 0; i--) {
       this.waits[i] -= stepSeconds;
@@ -70,7 +85,7 @@ export class Crates {
       this.crates.push({
         x: spot.x,
         z: spot.z,
-        y: ground.surfaceHeight(Math.floor(spot.x), Math.floor(spot.z)),
+        y: landHeight(ground, spot.x, spot.z),
         weapon: this.pickWeapon(),
       });
       return;

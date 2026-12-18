@@ -479,3 +479,76 @@ describe('a bot feeling its way', () => {
     expect(asked).toBe(true);
   });
 });
+
+describe('a bot and the sea', () => {
+  /** Water to just below the level ground, as against a quay. */
+  const WATER = GROUND - 0.4;
+  const nobody: BotEnemy[] = [];
+  /** The ground going down a block at a time from just past the tank's nose, for `steps` blocks, then level. */
+  const beach = (steps: number, waterLevel = 0) => ({
+    ...land((_x, y, z) => {
+      const down = Math.min(steps, Math.max(0, z - 3));
+      return y >= GROUND - down && y < GROUND ? Block.Air : undefined;
+    }),
+    waterLevel,
+  });
+
+  it('will not drive down into water over its tracks', () => {
+    expect(bot().isClear(self(), 0, nobody, beach(2), arena)).toBe(true);
+    expect(bot().isClear(self(), 0, nobody, beach(2, WATER), arena)).toBe(false);
+    // Nor off the edge of a quay, though the drop is one it would take on land.
+    const quay = (waterLevel: number) => ({
+      ...land((_x, y, z) => (z >= 6 && y >= GROUND - 2 && y < GROUND ? Block.Air : undefined)),
+      waterLevel,
+    });
+    expect(bot().isClear(self(), 0, nobody, quay(0), arena)).toBe(true);
+    expect(bot().isClear(self(), 0, nobody, quay(WATER), arena)).toBe(false);
+  });
+
+  it('drives through water it can wade', () => {
+    expect(bot().isClear(self(), 0, nobody, beach(1, WATER), arena)).toBe(true);
+  });
+
+  it('goes any way it can once it is in the water', () => {
+    const bed = { ...land(), waterLevel: GROUND + 3 };
+    expect(bot().isClear(self(), 0, nobody, bed, arena)).toBe(true);
+  });
+
+  /** The times at which a bot at this height asks to be put somewhere else, in a while of thinking. */
+  function askedAt(seconds: number, y: number, waterLevel: number): number[] {
+    const driver = bot();
+    const me = self({ y });
+    const world = {
+      ...land((_x, at) => (at >= y && at < GROUND ? Block.Air : undefined)),
+      waterLevel,
+    };
+    const intent = createIntent();
+    const asked: number[] = [];
+    for (let time = 0; time < seconds; time += STEP) {
+      // Going round in a circle, so it is not taken for stuck fast.
+      me.x = Math.sin(time * 2.5) * 4;
+      me.z = Math.cos(time * 2.5) * 4;
+      driver.think(me, [enemy({ z: 70 })], [], world, arena, STEP, intent);
+      if (intent.unstick) {
+        asked.push(time);
+        driver.moved(me);
+      }
+    }
+    return asked;
+  }
+
+  it('asks to be put back on land after a moment in it, and again if it is still there', () => {
+    const { soakedSeconds } = config.bots;
+    const asked = askedAt(soakedSeconds * 2 + 1, GROUND - 3, WATER);
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toBeGreaterThan(soakedSeconds - 0.1);
+    expect(asked[0]).toBeLessThan(soakedSeconds + 0.1);
+  });
+
+  it('does not ask on the quay, in the shallows, or where there is no sea', () => {
+    const { soakedSeconds } = config.bots;
+    expect(askedAt(soakedSeconds + 2, GROUND, WATER)).toEqual([]);
+    expect(askedAt(soakedSeconds + 2, GROUND - 1, WATER)).toEqual([]);
+    expect(askedAt(soakedSeconds + 2, GROUND - 3, 0)).toEqual([]);
+  });
+});

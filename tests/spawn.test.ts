@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Arena, Spot } from '../src/arcade/bot';
-import { recoverySpot } from '../src/arcade/spawn';
+import { crateSpot, recoverySpot } from '../src/arcade/spawn';
 import { config } from '../src/config';
 import { Block } from '../src/world/blocks';
 import { generateWorld } from '../src/world/generator';
@@ -13,7 +13,8 @@ function away(from: Spot, to: Spot): number {
   return Math.hypot(from.x - to.x, from.z - to.z);
 }
 
-describe('putting a stuck tank back on open ground', () => {
+// These search the valley for open ground hundreds of times over, which takes seconds on a slow machine.
+describe('putting a stuck tank back on open ground', { timeout: 30_000 }, () => {
   const { world, spawn } = generateWorld(config);
   const arena: Arena = { ...spawn, radius: a.arenaRadius };
   const heightAt = (spot: Spot) => world.surfaceHeight(Math.floor(spot.x), Math.floor(spot.z));
@@ -33,6 +34,21 @@ describe('putting a stuck tank back on open ground', () => {
       expect(away(arena, spot)).toBeLessThan(arena.radius);
       expect(away(arena, spot)).toBeLessThanOrEqual(away(arena, from));
     }
+  });
+
+  it('leaves no crate down in the valley, where a bot that went for it would be stuck', () => {
+    // Every throw of the dice lands on the valley side of the arena, most of them in the valley.
+    let throws = 0;
+    const towardsValley = () =>
+      throws++ % 2 === 0 ? 0.6 + (throws % 40) / 100 : (throws % 9) / 60;
+    let found = 0;
+    for (let i = 0; i < 60; i++) {
+      const spot = crateSpot(world, arena, [], towardsValley);
+      if (!spot) continue;
+      found++;
+      expect(heightAt(spot)).toBeGreaterThanOrEqual(spawn.y - a.unstickMaxDrop);
+    }
+    expect(found).toBeGreaterThan(15);
   });
 
   it('never puts it outside the arena, from anywhere near the edge', () => {
@@ -67,6 +83,27 @@ describe('putting a tank back on flat ground', () => {
     const first = recoverySpot(world, arena, from, []);
     const second = recoverySpot(world, arena, from, [first]);
     expect(away(first, second)).toBeGreaterThan(config.arcade.tankSpacing);
+  });
+
+  it('leaves no crate hidden in a hedge', () => {
+    // Hedges three high over half the land, in stripes.
+    const hedged = new World(4, 2, 4);
+    for (let z = 0; z < hedged.sizeZ; z++) {
+      for (let x = 0; x < hedged.sizeX; x++) {
+        hedged.fillColumn(x, z, 0, GROUND, Block.Grass);
+        if (x % 12 < 6) hedged.fillColumn(x, z, GROUND, GROUND + 3, Block.Leaves);
+      }
+    }
+    let seed = 1;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    let found = 0;
+    for (let i = 0; i < 100; i++) {
+      const spot = crateSpot(hedged, arena, [], random);
+      if (!spot) continue;
+      found++;
+      expect(hedged.getBlock(Math.floor(spot.x), GROUND, Math.floor(spot.z))).toBe(Block.Air);
+    }
+    expect(found).toBeGreaterThan(50);
   });
 
   it('uses a place on the spawn ring when there is nothing near by', () => {

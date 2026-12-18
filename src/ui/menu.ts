@@ -1,5 +1,5 @@
 import { difficulties, type Difficulty } from '../arcade/bot';
-import { config, qualityLevels, type Quality } from '../config';
+import { config, mapNames, qualityLevels, type MapName, type Quality } from '../config';
 import { botCounts, roundLengths, type GameMode, type Settings } from '../settings';
 import { keyCaps, keyRows, logo, type KeyRow } from './dom';
 import { sign, type Sign } from './icons';
@@ -17,8 +17,8 @@ export interface MenuActions {
   toTitle(): void;
   /** A setting was changed; `settings` is already updated. */
   settingsChanged(): void;
-  /** The keys and what they do, for the list on the start screen. */
-  controls(keyboardAim: boolean): readonly KeyRow[];
+  /** The keys and what they do with one way of aiming, for the list on the start screen. */
+  controls(keyboardAim: boolean, aimHelp: boolean): readonly KeyRow[];
 }
 
 type Screen = 'start' | 'pause' | 'settings' | 'results';
@@ -36,10 +36,16 @@ const DIFFICULTY_NAMES: Record<Difficulty, string> = {
   normal: 'Normal',
   hard: 'Hard',
 };
-const TAGLINES: Record<GameMode, string> = {
-  free: 'One tank, one village, and nothing that has to stay standing.',
-  arcade: 'A timed fight in the village. Most kills wins; blocks destroyed settle a tie.',
-};
+export const MAP_NAMES: Record<MapName, string> = { village: 'Village', harbour: 'Harbour' };
+/**
+ * The ways of aiming that have a list of controls of their own: the mouse, the keys with
+ * the aim help, and the keys without.
+ */
+const AIMS: readonly (readonly [keyboardAim: boolean, aimHelp: boolean])[] = [
+  [false, false],
+  [true, true],
+  [true, false],
+];
 /** The two ways to play, as the start screen offers them. */
 const MODES: readonly (readonly [GameMode, Sign, string, string])[] = [
   ['free', 'block', 'Free play', 'Smash everything'],
@@ -116,6 +122,11 @@ class Choice<T extends string> {
   set(value: T): void {
     for (const [option, input] of this.inputs) input.checked = option === value;
   }
+
+  /** Whether it can be changed just now. Off, it is greyed out and passed over. */
+  setEnabled(on: boolean): void {
+    for (const input of this.inputs.values()) input.disabled = !on;
+  }
 }
 
 /** A random seed that is easy to read out to someone else. */
@@ -138,9 +149,12 @@ export class Menu {
 
   private readonly startSeed = element('input');
   private readonly pauseSeed = element('input');
-  private readonly controlsList = element('div', 'key-list');
+  /**
+   * The controls with each way of aiming, as lists on top of each other. Only the one in
+   * use shows; the tallest sets the height, so the panel is the same size for all of them.
+   */
+  private readonly controlLists = AIMS.map(() => element('div', 'key-list'));
   private readonly pauseScore = element('p', 'menu-score');
-  private readonly tagline = element('p', 'menu-tagline');
   private readonly modeChoice: Choice<GameMode>;
   private readonly lengthChoice: Choice<string>;
   private readonly botsChoice: Choice<string>;
@@ -155,6 +169,7 @@ export class Menu {
   private readonly resultsNote = element('p', 'menu-note');
   private readonly resultsBody = element('tbody');
   private readonly aimChoices: Choice<'mouse' | 'keys'>[] = [];
+  private readonly mapChoices: Choice<MapName>[] = [];
   private readonly assistChoice: Choice<'on' | 'off'>;
   private readonly assistRow = element('div', 'menu-group');
   private readonly qualityChoice: Choice<Quality>;
@@ -349,16 +364,22 @@ export class Menu {
     const { settings } = this;
     for (const choice of this.aimChoices) choice.set(settings.keyboardAim ? 'keys' : 'mouse');
     this.assistChoice.set(settings.aimAssist ? 'on' : 'off');
-    // The help is for keyboard aim only.
-    this.assistRow.style.display = settings.keyboardAim ? '' : 'none';
+    // The help is for keyboard aim only. With the mouse it is listed all the same, greyed
+    // out, so that the settings keep their shape.
+    this.assistChoice.setEnabled(settings.keyboardAim);
+    for (const part of this.assistRow.children) {
+      part.classList.toggle('menu-off', !settings.keyboardAim);
+    }
     this.qualityChoice.set(settings.quality);
     this.modeChoice.set(settings.mode);
+    for (const choice of this.mapChoices) choice.set(settings.map);
     this.lengthChoice.set(String(settings.roundMinutes));
     this.botsChoice.set(String(settings.bots));
     this.difficultyChoice.set(settings.difficulty);
     const arcade = settings.mode === 'arcade';
-    this.arcadeRows.style.display = arcade ? '' : 'none';
-    this.tagline.textContent = TAGLINES[settings.mode];
+    // Out of sight in free play, but still taking up its room: the panel keeps its size, and
+    // nothing on it moves when the other way to play is picked.
+    this.arcadeRows.style.visibility = arcade ? '' : 'hidden';
     this.playText.textContent = arcade ? 'Fight!' : 'Play';
     this.volume.value = String(Math.round(settings.volume * 100));
     this.volumeValue.textContent = `${Math.round(settings.volume * 100)}%`;
@@ -371,7 +392,14 @@ export class Menu {
     }
     this.sensitivityValue.textContent = `×${(settings.sensitivity / this.defaults.sensitivity).toFixed(1)}`;
     this.debug.checked = settings.debug;
-    this.controlsList.replaceChildren(...keyRows(this.actions.controls(settings.keyboardAim)));
+    this.controlLists.forEach((list, index) => {
+      const [keyboardAim, aimHelp] = AIMS[index];
+      list.replaceChildren(...keyRows(this.actions.controls(keyboardAim, aimHelp)));
+      const shown =
+        keyboardAim === settings.keyboardAim && (!keyboardAim || aimHelp === settings.aimAssist);
+      list.classList.toggle('shown', shown);
+      list.setAttribute('aria-hidden', String(!shown));
+    });
   }
 
   private show(screen: Screen): void {
@@ -411,6 +439,23 @@ export class Menu {
     });
     random.append(sign('die'), 'Random');
     row.append(label, input, random);
+    return row;
+  }
+
+  /** The choice of map. It is built when the game is next started, or a new world asked for. */
+  private mapRow(name: string): HTMLElement {
+    const choice = new Choice<MapName>(
+      name,
+      mapNames.map((map) => [map, MAP_NAMES[map]] as const),
+      (map) => {
+        this.settings.map = map;
+        this.actions.settingsChanged();
+        this.refresh();
+      },
+    );
+    this.mapChoices.push(choice);
+    const row = element('div', 'menu-row');
+    row.append(element('span', 'menu-label', 'Map'), choice.root);
     return row;
   }
 
@@ -456,17 +501,19 @@ export class Menu {
       row('Opponents', this.botsChoice),
       row('They fight', this.difficultyChoice),
     );
+    // What both ways to play ask first, the map at the top; then what only the arcade asks.
     main.append(
       this.modeChoice.root,
-      this.tagline,
-      this.arcadeRows,
+      this.mapRow('map-start'),
       this.seedRow(this.startSeed, 'menu-start-seed'),
-      element('p', 'menu-note', 'The same seed always builds the same world.'),
       this.aimRow('aim-start'),
+      this.arcadeRows,
       buttons,
     );
     const side = element('div', 'menu-side');
-    side.append(element('h3', '', 'Controls'), this.controlsList);
+    const lists = element('div', 'key-stack');
+    lists.append(...this.controlLists);
+    side.append(element('h3', '', 'Controls'), lists);
     card.append(main, side);
     const title = element('h1');
     title.append(logo());
@@ -483,7 +530,7 @@ export class Menu {
     });
     const build = element('button', '', 'Build new world');
     build.type = 'submit';
-    form.append(this.seedRow(this.pauseSeed, 'menu-pause-seed'), build);
+    form.append(this.mapRow('map-pause'), this.seedRow(this.pauseSeed, 'menu-pause-seed'), build);
     panel.append(
       heading('Paused'),
       this.pauseScore,
@@ -596,11 +643,14 @@ export class Menu {
   /** The controls of the menu that is up, in order, counting a row of choices as one. */
   private focusable(): HTMLElement[] {
     if (!this.screen) return [];
-    const all = this.screens[this.screen].querySelectorAll<HTMLElement>('button:enabled, input');
+    const all = this.screens[this.screen].querySelectorAll<HTMLElement>(
+      'button:enabled, input:enabled',
+    );
     return [...all].filter(
       (control) =>
         // Not what is hidden just now, such as the arcade's choices in free play.
         control.getClientRects().length > 0 &&
+        getComputedStyle(control).visibility !== 'hidden' &&
         !(control instanceof HTMLInputElement && control.type === 'radio' && !control.checked),
     );
   }

@@ -19,6 +19,13 @@ function fingerprint(world: World): number {
   return hash >>> 0;
 }
 
+/** The height of the first block of air over the highest block in a column. */
+function top(world: World, x: number, z: number): number {
+  let y = world.sizeY;
+  while (y > 0 && world.getBlock(x, y - 1, z) === Block.Air) y--;
+  return y;
+}
+
 function countBlocks(world: World): number[] {
   const counts = new Array<number>(BLOCK_COUNT).fill(0);
   for (const chunk of world.chunks) {
@@ -75,12 +82,19 @@ describe('generateWorld', () => {
       Block.Leaves,
       Block.Glass,
       Block.Metal,
+      Block.Gravel,
+      Block.Cobble,
+      Block.Masonry,
+      Block.Plaster,
+      Block.Tile,
+      Block.Slate,
+      Block.Hay,
     ]) {
       expect(counts[id], `block ${id}`).toBeGreaterThan(50);
     }
   });
 
-  it('spawns the player on open, flat ground in the middle of the world', () => {
+  it('spawns the player on the open square in the middle of the world', () => {
     const { world, spawn } = first;
     expect(spawn.x).toBe(world.sizeX / 2);
     expect(spawn.z).toBe(world.sizeZ / 2);
@@ -90,7 +104,7 @@ describe('generateWorld', () => {
       for (let dx = -clear; dx <= clear; dx++) {
         const x = spawn.x + dx;
         const z = spawn.z + dz;
-        expect(world.getBlock(x, spawn.y - 1, z), `ground at ${x},${z}`).toBe(Block.Grass);
+        expect(world.getBlock(x, spawn.y - 1, z), `ground at ${x},${z}`).toBe(Block.Cobble);
         for (let y = spawn.y; y < spawn.y + 12; y++) {
           expect(world.getBlock(x, y, z), `air at ${x},${y},${z}`).toBe(Block.Air);
         }
@@ -98,23 +112,82 @@ describe('generateWorld', () => {
     }
   });
 
-  it('spans the valley with a bridge deck', () => {
+  it('has a road from the square to each edge of the world', () => {
+    const { world, spawn } = first;
+    const paved = (x: number, z: number): boolean =>
+      world.getBlock(x, top(world, x, z) - 1, z) === Block.Gravel;
+    const along = (fixed: number, alongX: boolean): number => {
+      let count = 0;
+      for (let i = 0; i < world.sizeX; i++) if (alongX ? paved(i, fixed) : paved(fixed, i)) count++;
+      return count;
+    };
+    // Every line across the map, a few blocks in from each edge and at each side of the square, crosses one.
+    for (const line of [4, spawn.x - 30, spawn.x + 30, world.sizeX - 5]) {
+      expect(along(line, true), `row ${line}`).toBeGreaterThanOrEqual(config.village.roadWidth);
+      expect(along(line, false), `column ${line}`).toBeGreaterThanOrEqual(config.village.roadWidth);
+    }
+  });
+
+  it('keeps the roads clear, with room over them for a tank and no step it cannot climb', () => {
     const { world } = first;
-    const x = world.sizeX / 2 + config.structures.bridgeOffset;
-    // Walk across the world along the bridge line looking for deck with air beneath it.
-    let spanning = 0;
-    for (let z = 0; z < world.sizeZ; z++) {
-      for (let y = 3; y < world.sizeY; y++) {
-        if (
-          world.getBlock(x, y, z) === Block.Concrete &&
-          world.getBlock(x, y - 2, z) === Block.Air
-        ) {
-          spanning++;
-          break;
+    // The height of the road in a column, or 0 where there is none. Under the arch in the old wall the road is not the top of the column.
+    const roadAt = (x: number, z: number): number => {
+      let y = world.surfaceHeight(x, z);
+      while (y > 1 && world.getBlock(x, y - 1, z) !== Block.Gravel) y--;
+      return y > 1 ? y : 0;
+    };
+    const blocked: string[] = [];
+    let road = 0;
+    let steepest = 0;
+    for (let z = 0; z < world.sizeZ - 1; z++) {
+      for (let x = 0; x < world.sizeX - 1; x++) {
+        const y = roadAt(x, z);
+        if (y === 0) continue;
+        road++;
+        for (let up = 0; up < config.village.gateHeight; up++) {
+          const above = world.getBlock(x, y + up, z);
+          // Leaves hang over a road here and there, and a tank drives through them.
+          if (above !== Block.Air && above !== Block.Leaves) blocked.push(`${x},${y + up},${z}`);
+        }
+        for (const next of [roadAt(x + 1, z), roadAt(x, z + 1)]) {
+          if (next > 0) steepest = Math.max(steepest, Math.abs(next - y));
         }
       }
     }
-    expect(spanning).toBeGreaterThan(config.terrain.valleyFloorWidth);
+    expect(road).toBeGreaterThan(8000);
+    expect(blocked).toEqual([]);
+    expect(steepest).toBe(1);
+  });
+
+  it('takes a road down into the valley and out again, no steeper than a tank climbs', () => {
+    const { world, spawn } = first;
+    const t = config.terrain;
+    // The height of the road in each row south of the village, where it crosses that row.
+    const heights: number[] = [];
+    for (let z = spawn.z + config.village.laneRadius + 20; z < world.sizeZ - 4; z++) {
+      const across: number[] = [];
+      for (let x = spawn.x - 80; x <= spawn.x + 80; x++) {
+        const y = top(world, x, z);
+        if (world.getBlock(x, y - 1, z) === Block.Gravel) across.push(y);
+      }
+      expect(across.length, `road in row ${z}`).toBeGreaterThanOrEqual(
+        config.village.roadWidth - 1,
+      );
+      heights.push(Math.min(...across));
+    }
+    for (let i = 1; i < heights.length; i++) {
+      expect(Math.abs(heights[i] - heights[i - 1]), `step at ${i}`).toBeLessThanOrEqual(1);
+    }
+    const lowest = Math.min(...heights);
+    const floorAt = heights.indexOf(lowest);
+    expect(heights[0]).toBe(t.villageHeight);
+    expect(lowest).toBe(t.valleyFloorHeight);
+    expect(Math.max(...heights.slice(floorAt))).toBeGreaterThan(t.valleyFloorHeight + 8);
+    // It takes its time over the climb: a block up for every few along.
+    const down = floorAt - heights.lastIndexOf(t.villageHeight, floorAt);
+    expect(down).toBeGreaterThanOrEqual(
+      (t.villageHeight - lowest) * (config.village.roadGrade - 1),
+    );
   });
 
   it('builds towers that reach the height the plan asks for', () => {

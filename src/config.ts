@@ -37,6 +37,9 @@ export const config = {
     /** Half-width of the square area around the camera that receives shadows. */
     shadowRange: 70,
     glassOpacity: 0.45,
+    /** The sea, on maps that have one. */
+    waterColor: '#2a78a3',
+    waterOpacity: 0.86,
   },
   light: {
     sunColor: '#fff4d6',
@@ -68,13 +71,15 @@ export const config = {
     chunksX: 16,
     chunksY: 2,
     chunksZ: 16,
+    /** Which map to build: see `mapNames`. Chosen on the start screen. */
+    map: 'village' as MapName,
     /**
      * Build a tower, a wall and a bridge just in front of the spawn point, for
      * trying out destruction. Turned on by ?debug in the URL.
      */
     testScene: false,
   },
-  /** Terrain shape. Heights and distances are in blocks. Needs "Regenerate world". */
+  /** The village map's terrain. Heights and distances are in blocks. Needs "Regenerate world". */
   terrain: {
     baseHeight: 19,
     hillAmplitude: 11,
@@ -88,9 +93,9 @@ export const config = {
     sandLevel: 9,
     villageHeight: 16,
     /** Radius of the flat area around the world centre. */
-    villageRadius: 70,
+    villageRadius: 88,
     /** Width of the band where the flat village blends into the hills. */
-    villageBlend: 45,
+    villageBlend: 40,
     /** Distance from the world centre to the valley. */
     valleyOffset: 135,
     /** How far the valley wanders from a straight line. */
@@ -101,7 +106,11 @@ export const config = {
     /** Horizontal run of each valley side; smaller is steeper. */
     valleyWallWidth: 12,
   },
-  /** What gets built on the terrain. Needs "Regenerate world". */
+  /**
+   * The buildings of the village, and what stands out in its hills. The harbour shares the
+   * first few values, the windows and doors, the towers' sizes and the trees' shape.
+   * Needs "Regenerate world".
+   */
   structures: {
     /** Structures keep this far from the world edge. */
     edgeMargin: 10,
@@ -119,30 +128,28 @@ export const config = {
     windowHeight: 2,
     doorWidth: 2,
     doorHeight: 3,
-    houses: 16,
+    /** The most houses there are: they fill the roadsides that the bigger buildings leave. */
+    houses: 46,
     houseMinSize: 7,
     houseMaxSize: 11,
     houseMinWallHeight: 5,
     houseMaxWallHeight: 6,
     towers: 8,
-    /** How many of the towers stand in the village; the rest go in the hills. */
+    /** How many of the towers stand along the village's roads; the rest go in the hills. */
     villageTowers: 3,
     towerMinSize: 7,
     towerMaxSize: 10,
     towerMinHeight: 20,
     towerMaxHeight: 40,
     towerFloorSpacing: 5,
-    wallLength: 110,
+    /** The old wall across the road behind the village, with a gate where the road goes through. */
+    wallLength: 150,
     wallHeight: 7,
     wallThickness: 2,
     /** How far outside the village edge the wall runs. */
-    wallOffset: 14,
-    /** Sideways offset of the bridge from the world centre. */
-    bridgeOffset: 0,
+    wallOffset: 10,
+    /** Width of the bridge in the debug test scene. */
     bridgeWidth: 7,
-    bridgePierSpacing: 14,
-    /** Longest cutting dug into a bank to bring the road down to the deck. */
-    bridgeMaxApproach: 40,
     waterTowerLegHeight: 13,
     waterTowerTankRadius: 4,
     waterTowerTankHeight: 6,
@@ -151,12 +158,150 @@ export const config = {
     pyramidMaxSize: 33,
     /** Pyramids are set into slopes, so they tolerate rougher ground than buildings. */
     pyramidMaxRelief: 8,
-    trees: 520,
+    trees: 430,
     treeMinTrunk: 4,
     treeMaxTrunk: 7,
     treeLeafRadius: 2.6,
     /** Chance that a block on the outside of a tree's crown is left out. */
     treeLeafGaps: 0.3,
+  },
+  /**
+   * The plan of the village: a square in the middle where the player starts, two roads that
+   * cross at it, a lane round the back of the houses, and what stands along them. Lengths
+   * are in blocks. Needs "Regenerate world".
+   */
+  village: {
+    /** Length of a side of the square. */
+    squareSize: 40,
+    /** Width of the two roads, and of the lane. */
+    roadWidth: 8,
+    laneWidth: 6,
+    /** How far the roads wander from a straight line out in the country, and the distance between bends. */
+    roadWander: 16,
+    roadWanderScale: 110,
+    /**
+     * Blocks of road for each block it climbs. To keep to this the roads cut into the hills,
+     * and into the sides of the valley, which is how a tank gets down into it and out again.
+     */
+    roadGrade: 3,
+    /** Widest bank cut or built up beside a road. */
+    roadBank: 12,
+    /** Distance from the middle of the square to the lane, and how much that varies round it (0 to 1). */
+    laneRadius: 58,
+    laneWobble: 0.14,
+    /** Space between a road and the front of a building, and the least between one building's plot and the next. */
+    setback: 2,
+    plotGap: 2,
+    /** Chance that there is an alley wide enough for a tank between a house and the next, and not just the least space. */
+    alleys: 0.45,
+    /** Chance that a place by the road outside the lane has a house on it: the houses thin out there. */
+    outlying: 0.45,
+    /** How many of each stand along the roads. Houses take the room that is left. */
+    barns: 5,
+    workshops: 3,
+    inns: 1,
+    farms: 3,
+    /** A doorway a tank drives through: into a barn, a workshop or the church, under an inn, and through the wall of a yard. */
+    gateWidth: 7,
+    gateHeight: 5,
+    /** A barn: across its front, from front to back, and up to the eaves. */
+    barnWidth: 13,
+    barnMinLength: 16,
+    barnMaxLength: 22,
+    barnWallHeight: 6,
+    /** Chance that a barn by the road has a doorway in the back as well. */
+    barnThrough: 0.6,
+    /** A farm: its yard along the road and back from it, and the height of the wall round the yard. */
+    farmWidth: 40,
+    farmDepth: 32,
+    yardWallHeight: 4,
+    churchTowerHeight: 28,
+    /** Chance that a house has a garden behind it, how deep the garden is, and the height of the hedge or wall round it. */
+    gardens: 0.6,
+    gardenDepth: 8,
+    gardenFence: 3,
+    /** Fields round the village with a hedge about each: a tank drives through a hedge but is not seen through one. */
+    fields: 9,
+    fieldMinSize: 26,
+    fieldMaxSize: 44,
+    hedgeHeight: 3,
+    /** Blocks of field for each bale of hay left lying in it. */
+    fieldPerBale: 150,
+    /** Distance between the trees that line the roads out of the village. */
+    avenueSpacing: 12,
+    /** Share of the trees that are big ones and that are bushes, and the size of a big one. */
+    bigTrees: 0.2,
+    bushes: 0.14,
+    bigTreeMinTrunk: 8,
+    bigTreeMaxTrunk: 12,
+    bigTreeRadius: 5,
+  },
+  /**
+   * The harbour map: a paved container yard on a straight quay, with piers out into the
+   * sea in front and hills behind. The sea is towards +Z, the way the tank faces at the
+   * start. Heights and distances are in blocks. Needs "Regenerate world".
+   */
+  harbour: {
+    /** Height of the quay, the yard and the piers, and of the sea bed. */
+    quayHeight: 16,
+    seaBedHeight: 8,
+    /** How far below the quay the water lies. */
+    waterDrop: 2.4,
+    /** From the world centre: how far it is to the quay's edge, how far back the yard reaches, and how far it reaches to either side. */
+    quayOffset: 78,
+    yardDepth: 116,
+    yardHalfWidth: 150,
+    /** Width of the open strip along the water, where the cranes stand. */
+    apronWidth: 16,
+    /** The yard is divided into lots of this size, with lanes this wide between them. The middle one is left open for the start. */
+    lotWidth: 46,
+    lotDepth: 34,
+    laneWidth: 10,
+    /** How many lots get a hangar, a row of storage tanks, or an office tower on open ground. Containers fill the rest. */
+    hangars: 4,
+    tankFarms: 1,
+    offices: 1,
+    /** A hangar: its walls up to the eaves, how far the roof rises from there to the middle, and the doorway in each end. */
+    hangarWallHeight: 9,
+    hangarRoofRise: 5,
+    hangarDoorWidth: 10,
+    hangarDoorHeight: 6,
+    /** Distance between the steel frames of a hangar. */
+    hangarBaySpacing: 7,
+    /** A container is this long, and this wide and high. Shorter ones are half as long. */
+    containerLength: 8,
+    containerSize: 3,
+    /** Highest stack, the chance that a place in a row is left empty, and the width of the aisles between groups of rows. */
+    maxStack: 3,
+    containerGaps: 0.16,
+    aisleWidth: 8,
+    piers: 3,
+    pierLength: 56,
+    pierWidth: 24,
+    /** Distance between the middles of the piers, and between the piles each stands on. */
+    pierSpacing: 90,
+    pileSpacing: 8,
+    cranes: 3,
+    /** How high a crane's legs reach above the quay, and how far its boom reaches over the water. */
+    craneHeight: 22,
+    craneBoom: 18,
+    /** A ship moored along one of the piers. */
+    ship: true,
+    shipLength: 60,
+    shipBeam: 14,
+    /** The hills behind the port: their usual height, how much they vary, and the distance between hilltops. */
+    hillHeight: 24,
+    hillAmplitude: 7,
+    hillScale: 110,
+    /** Width of the band where the level ground of the port becomes hills. */
+    landBlend: 45,
+    /** How much further out to sea the land reaches at either end of the quay, and the run of beach from dry land to the sea bed. */
+    bayDepth: 46,
+    beachWidth: 26,
+    /** Height of the wall round the landward sides of the yard, and the width of the gates in it. */
+    wallHeight: 4,
+    gateWidth: 12,
+    trees: 700,
   },
   tank: {
     /** Size in blocks. The model and the collision footprint both follow these. */
@@ -654,16 +799,20 @@ export const config = {
     minFps: 45,
   },
   /**
-   * Arcade mode: a timed fight between tanks in a ring around the village.
+   * Arcade mode: a timed fight between tanks in a ring around the middle of the map.
    * Most kills wins; blocks destroyed settle a tie.
    */
   arcade: {
     /**
-     * Radius of the arena around the middle of the world, in blocks: the village,
-     * the hills around it and the near bank of the valley. Applies from the next round.
+     * Radius of the arena around the middle of the world, in blocks. In the village that
+     * is the village itself, the hills around it and the near bank of the valley; in the
+     * harbour, the yard, the piers and the water between them. Applies from the next round.
      */
     arenaRadius: 140,
-    /** Seconds a tank may spend outside the arena before it takes damage, and the damage per second after that. */
+    /**
+     * Seconds a tank may spend outside the arena, or in the water, before it takes damage,
+     * and the damage per second after that.
+     */
     outsideGrace: 5,
     outsideDamage: 25,
     health: 100,
@@ -706,7 +855,8 @@ export const config = {
     spawnRing: 0.55,
     /**
      * The respawn key puts a tank only on ground no more than this many blocks below the
-     * middle of the arena: lower than that is the valley, which it cannot climb out of.
+     * middle of the arena: lower than that is the valley, which it gets out of only by the
+     * road. No crate appears lower than that either.
      */
     unstickMaxDrop: 4,
     /** Seconds before the respawn key works again. */
@@ -749,7 +899,7 @@ export const config = {
     /**
      * They will not drive off a drop deeper than `maxDrop` blocks, nor down a slope that
      * falls more than `maxDescent` over the distance they look ahead: into the valley, say,
-     * or a mega bomb's crater, which a tank cannot climb back out of.
+     * or a mega bomb's crater, which a tank cannot climb back out of. A road is not that steep.
      */
     maxDrop: 3,
     maxDescent: 5,
@@ -767,6 +917,8 @@ export const config = {
     trappedSeconds: 6,
     trappedDistance: 12,
     trappedDepth: 1.5,
+    /** A bot that has been in the water this long is put back on dry land, as the respawn key does. */
+    soakedSeconds: 2,
     /** They go for a crate that is nearer than this when they have no special weapon. */
     crateRange: 45,
     /** Below this fraction of full health, they go for a heart that is nearer than `repairRange`. */
@@ -794,6 +946,15 @@ type NumericPaths<T, Prefix extends string = ''> = {
 }[keyof T & string];
 
 export type ConfigRange = readonly [min: number, max: number, step?: number];
+
+/** The maps there are to play on: `config.world.map` is one of these. */
+export const mapNames = ['village', 'harbour'] as const;
+export type MapName = (typeof mapNames)[number];
+
+/** Values that are one of a few words: what the debug panel offers for each, by dotted path. */
+export const configOptions: Record<string, readonly string[]> = {
+  'world.map': mapNames,
+};
 
 /** Graphics quality levels, lowest first. */
 export const qualityLevels = ['low', 'medium', 'high'] as const;
@@ -884,6 +1045,7 @@ export const configRanges: Partial<Record<NumericPaths<Config>, ConfigRange>> = 
   'render.shadowMapSize': [512, 4096, 512],
   'render.shadowRange': [10, 200, 1],
   'render.glassOpacity': [0, 1, 0.01],
+  'render.waterOpacity': [0, 1, 0.01],
 
   'light.sunIntensity': [0, 8, 0.05],
   'light.sunAzimuth': [0, 360, 1],
@@ -943,10 +1105,7 @@ export const configRanges: Partial<Record<NumericPaths<Config>, ConfigRange>> = 
   'structures.wallHeight': [2, 20, 1],
   'structures.wallThickness': [1, 6, 1],
   'structures.wallOffset': [0, 80, 1],
-  'structures.bridgeOffset': [-200, 200, 1],
   'structures.bridgeWidth': [3, 15, 2],
-  'structures.bridgePierSpacing': [4, 60, 1],
-  'structures.bridgeMaxApproach': [0, 100, 1],
   'structures.waterTowerLegHeight': [4, 30, 1],
   'structures.waterTowerTankRadius': [2, 8, 1],
   'structures.waterTowerTankHeight': [2, 15, 1],
@@ -959,6 +1118,92 @@ export const configRanges: Partial<Record<NumericPaths<Config>, ConfigRange>> = 
   'structures.treeMaxTrunk': [2, 14, 1],
   'structures.treeLeafRadius': [1, 5, 0.1],
   'structures.treeLeafGaps': [0, 1, 0.05],
+
+  'village.squareSize': [30, 80, 2],
+  'village.roadWidth': [6, 14, 2],
+  'village.laneWidth': [6, 12, 2],
+  'village.roadWander': [0, 60, 1],
+  'village.roadWanderScale': [20, 400, 5],
+  'village.roadGrade': [1, 8, 0.5],
+  'village.roadBank': [0, 24, 1],
+  'village.laneRadius': [40, 140, 1],
+  'village.laneWobble': [0, 0.3, 0.01],
+  'village.setback': [1, 8, 1],
+  'village.plotGap': [1, 12, 1],
+  'village.alleys': [0, 1, 0.05],
+  'village.outlying': [0, 1, 0.05],
+  'village.barns': [0, 20, 1],
+  'village.workshops': [0, 20, 1],
+  'village.inns': [0, 6, 1],
+  'village.farms': [0, 10, 1],
+  'village.gateWidth': [5, 12, 1],
+  'village.gateHeight': [4, 8, 1],
+  'village.barnWidth': [11, 21, 1],
+  'village.barnMinLength': [12, 40, 1],
+  'village.barnMaxLength': [12, 40, 1],
+  'village.barnWallHeight': [5, 12, 1],
+  'village.barnThrough': [0, 1, 0.05],
+  'village.farmWidth': [38, 60, 1],
+  'village.farmDepth': [28, 50, 1],
+  'village.yardWallHeight': [2, 8, 1],
+  'village.churchTowerHeight': [14, 34, 1],
+  'village.gardens': [0, 1, 0.05],
+  'village.gardenDepth': [4, 16, 1],
+  'village.gardenFence': [1, 5, 1],
+  'village.fields': [0, 30, 1],
+  'village.fieldMinSize': [12, 80, 1],
+  'village.fieldMaxSize': [12, 80, 1],
+  'village.hedgeHeight': [1, 6, 1],
+  'village.fieldPerBale': [30, 1000, 10],
+  'village.avenueSpacing': [6, 40, 1],
+  'village.bigTrees': [0, 1, 0.02],
+  'village.bushes': [0, 1, 0.02],
+  'village.bigTreeMinTrunk': [4, 16, 1],
+  'village.bigTreeMaxTrunk': [4, 20, 1],
+  'village.bigTreeRadius': [3, 8, 0.5],
+
+  'harbour.quayHeight': [8, 30, 1],
+  'harbour.seaBedHeight': [2, 20, 1],
+  'harbour.waterDrop': [0.2, 6, 0.1],
+  'harbour.quayOffset': [30, 160, 1],
+  'harbour.yardDepth': [30, 200, 1],
+  'harbour.yardHalfWidth': [40, 230, 1],
+  'harbour.apronWidth': [14, 40, 1],
+  'harbour.lotWidth': [24, 90, 1],
+  'harbour.lotDepth': [24, 90, 1],
+  'harbour.laneWidth': [7, 24, 1],
+  'harbour.hangars': [0, 12, 1],
+  'harbour.tankFarms': [0, 6, 1],
+  'harbour.offices': [0, 6, 1],
+  'harbour.hangarWallHeight': [5, 16, 1],
+  'harbour.hangarRoofRise': [0, 10, 1],
+  'harbour.hangarDoorWidth': [6, 20, 1],
+  'harbour.hangarDoorHeight': [3, 12, 1],
+  'harbour.hangarBaySpacing': [3, 14, 1],
+  'harbour.containerLength': [4, 14, 2],
+  'harbour.containerSize': [3, 5, 1],
+  'harbour.maxStack': [1, 5, 1],
+  'harbour.containerGaps': [0, 1, 0.01],
+  'harbour.aisleWidth': [6, 20, 1],
+  'harbour.piers': [0, 6, 1],
+  'harbour.pierLength': [10, 120, 1],
+  'harbour.pierWidth': [10, 50, 1],
+  'harbour.pierSpacing': [30, 160, 1],
+  'harbour.pileSpacing': [3, 20, 1],
+  'harbour.cranes': [0, 6, 1],
+  'harbour.craneHeight': [12, 30, 1],
+  'harbour.craneBoom': [6, 40, 1],
+  'harbour.shipLength': [30, 100, 1],
+  'harbour.shipBeam': [8, 24, 1],
+  'harbour.hillHeight': [10, 40, 1],
+  'harbour.hillAmplitude': [0, 20, 0.5],
+  'harbour.hillScale': [20, 400, 5],
+  'harbour.landBlend': [1, 150, 1],
+  'harbour.bayDepth': [0, 120, 1],
+  'harbour.beachWidth': [4, 80, 1],
+  'harbour.wallHeight': [0, 10, 1],
+  'harbour.gateWidth': [6, 30, 1],
+  'harbour.trees': [0, 2000, 10],
 
   'tank.width': [2, 8, 0.5],
   'tank.height': [1, 4, 0.25],

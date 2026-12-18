@@ -533,6 +533,8 @@ const RING_POINTS = 16;
  * Is (x, z) somewhere a tank can sit and drive away from? The surface under a
  * tank-sized footprint has to be level, and about as high as the terrain around
  * it: the floor of a pit and the roof of a tower are both level, and both rejected.
+ * It also has to be the land itself, earth or rock or paving, and dry: not the
+ * top of a stack of containers, the roof of a hangar or the bed of the sea.
  */
 function isOpenLevelSpot(world: World, x: number, z: number): boolean {
   const { maxStep, respawnRingRadius, respawnMaxRise } = config.tank;
@@ -550,11 +552,12 @@ function isOpenLevelSpot(world: World, x: number, z: number): boolean {
         return false;
       }
       const surface = groundBelow(world, blockX, blockZ, world.sizeY - 1);
+      if (!blocks[world.getBlock(blockX, surface - 1, blockZ)].ground) return false;
       lowest = Math.min(lowest, surface);
       highest = Math.max(highest, surface);
     }
   }
-  if (highest - lowest > maxStep) return false;
+  if (highest - lowest > maxStep || lowest < world.waterLevel) return false;
 
   // The median ignores the odd tree or tower on the ring.
   const ring: number[] = [];

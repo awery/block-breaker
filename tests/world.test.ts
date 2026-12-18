@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Block } from '../src/world/blocks';
 import { CHUNK_SIZE } from '../src/world/chunk';
-import { PADDED_SIZE, PADDED_VOLUME, World } from '../src/world/world';
+import { PADDED_SIZE, PADDED_VOLUME, WADING_DEPTH, World } from '../src/world/world';
 
 const LAST = CHUNK_SIZE - 1;
 
@@ -80,6 +80,25 @@ describe('World block access', () => {
       expect(world.getBlock(4, y, 7), `y=${y}`).toBe(y >= 30 && y < 35 ? Block.Dirt : Block.Air);
     }
     expect(world.dirtyChunks.size).toBe(0);
+  });
+});
+
+describe('water', () => {
+  it('is nowhere until a world is given a water level', () => {
+    const world = new World(1, 2, 1);
+    expect(world.waterLevel).toBe(0);
+    expect(world.submerged(0)).toBe(false);
+    expect(world.submerged(1)).toBe(false);
+  });
+
+  it('is over a tank that stands deeper in it than it can wade', () => {
+    const world = new World(1, 2, 1);
+    world.waterLevel = 13.6;
+    expect(world.submerged(16)).toBe(false);
+    expect(world.submerged(13)).toBe(false);
+    expect(world.submerged(13.6 - WADING_DEPTH + 0.01)).toBe(false);
+    expect(world.submerged(13.6 - WADING_DEPTH)).toBe(true);
+    expect(world.submerged(8)).toBe(true);
   });
 });
 

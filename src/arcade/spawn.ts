@@ -1,7 +1,9 @@
 import { config } from '../config';
 import { findRespawnSpot } from '../tank/controller';
+import { Block } from '../world/blocks';
 import type { World } from '../world/world';
 import type { Arena, Spot } from './bot';
+import { landHeight } from './crates';
 
 /** Places on the spawn ring that are looked at each time a tank comes back. */
 const RING_CANDIDATES = 12;
@@ -23,6 +25,20 @@ function openGroundNear(world: World, arena: Arena, x: number, z: number): Spot 
   const spot = findRespawnSpot(world, x, z);
   if (!spot || distanceTo(arena, spot.x, spot.z) > arena.radius - EDGE_CLEARANCE) return null;
   return spot;
+}
+
+/**
+ * Is a place down in a valley, well below the middle of the arena? A tank gets out of
+ * there only by a road, if there is one, and a bot does not know to look for it.
+ */
+function inValley(world: World, arena: Arena, x: number, z: number): boolean {
+  return landHeight(world, x, z) < arena.y - config.arcade.unstickMaxDrop;
+}
+
+/** Is a place in a hedge or a bush, where a crate could not be seen? */
+function inLeaves(world: World, x: number, z: number): boolean {
+  const y = landHeight(world, x, z);
+  return world.getBlock(Math.floor(x), y, Math.floor(z)) !== Block.Air;
 }
 
 /** The heading that faces the middle of the arena from a place. */
@@ -93,7 +109,7 @@ export function recoverySpot(
   others: readonly Spot[],
   random: () => number = Math.random,
 ): Spot {
-  const { spawnRing, unstickMaxDrop } = config.arcade;
+  const { spawnRing } = config.arcade;
   // Away from the village only as far as it already is, so never over to the valley's far bank.
   const reach = Math.min(
     arena.radius - EDGE_CLEARANCE,
@@ -106,12 +122,15 @@ export function recoverySpot(
     (x, z) =>
       distanceTo(arena, x, z) <= reach &&
       others.every((other) => distanceTo(other, x, z) >= TANK_CLEARANCE) &&
-      world.surfaceHeight(Math.floor(x), Math.floor(z)) >= arena.y - unstickMaxDrop,
+      !inValley(world, arena, x, z),
   );
   return spot ?? respawnSpot(world, arena, others, random);
 }
 
-/** Somewhere in the arena to put a crate, away from the others and from the tanks, or null if none was found this time. */
+/**
+ * Somewhere in the arena to put a crate, or null if none was found this time: away from
+ * the others and from the tanks, not down in the valley, and not hidden in a hedge.
+ */
 export function crateSpot(
   world: World,
   arena: Arena,
@@ -129,7 +148,8 @@ export function crateSpot(
       arena.x + Math.sin(angle) * distance,
       arena.z + Math.cos(angle) * distance,
     );
-    if (!spot) continue;
+    if (!spot || inValley(world, arena, spot.x, spot.z)) continue;
+    if (inLeaves(world, spot.x, spot.z)) continue;
     if (taken.some((other) => distanceTo(other, spot.x, spot.z) < CRATE_SPACING)) continue;
     return spot;
   }

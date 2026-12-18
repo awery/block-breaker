@@ -92,6 +92,45 @@ describe('a line through the arena', () => {
   });
 });
 
+describe('a tank in the water', () => {
+  /** Land with a basin in one corner, deep enough to sink a tank once there is water in the world. */
+  function coast(): World {
+    const shore = new World(4, 2, 4);
+    for (let z = 0; z < shore.sizeZ; z++) {
+      for (let x = 0; x < shore.sizeX; x++) {
+        shore.fillColumn(x, z, 0, x >= 80 && z >= 80 ? GROUND - 4 : GROUND, Block.Grass);
+      }
+    }
+    return shore;
+  }
+
+  /** A round on the coast with one tank on land and one in the basin, after `seconds` of it. */
+  function after(seconds: number, shore: World): Round {
+    const round = roundWith([64, 64], [64, 90]);
+    round.fighters[1].tank.place(shore, 90, 90, 0);
+    for (let time = 0; time < seconds; time += 1 / 60) round.step(shore, 1 / 60);
+    return round;
+  }
+
+  it('is out of bounds, though it is inside the ring', () => {
+    const shore = coast();
+    shore.waterLevel = GROUND - 1.4;
+    const round = after(config.arcade.outsideGrace + 2, shore);
+    const [dry, wet] = round.match.players;
+    expect(dry.outside).toBe(false);
+    expect(dry.health).toBe(config.arcade.health);
+    expect(wet.outside).toBe(true);
+    expect(wet.health).toBeLessThan(config.arcade.health);
+  });
+
+  it('is not, in a hollow in a world with no water', () => {
+    const round = after(config.arcade.outsideGrace + 2, coast());
+    const [, low] = round.match.players;
+    expect(low.outside).toBe(false);
+    expect(low.health).toBe(config.arcade.health);
+  });
+});
+
 describe('putting a tank back', () => {
   it('moves it a little way, facing as it did, and tells its driver', () => {
     const round = roundWith([64, 64], [64, 90]);

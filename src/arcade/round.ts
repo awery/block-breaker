@@ -170,7 +170,8 @@ export class Round {
 
   /**
    * One step of the round, after the tanks have moved: the clock, tanks coming
-   * back, the arena's edge, and crates and hearts being taken.
+   * back, the arena's edge, and crates and hearts being taken. A tank in the
+   * water is out of bounds just as one beyond the edge is.
    */
   step(world: World, stepSeconds: number): void {
     const { match, events, handlers, arena } = this;
@@ -180,7 +181,8 @@ export class Round {
         const { state } = fighter.tank;
         match.setOutside(
           fighter.id,
-          Math.hypot(state.x - arena.x, state.z - arena.z) > arena.radius,
+          Math.hypot(state.x - arena.x, state.z - arena.z) > arena.radius ||
+            world.submerged(state.y),
         );
       }
     }
@@ -285,7 +287,8 @@ export class Round {
 
   /**
    * Put a tank that cannot get out of where it is back on open ground: near
-   * by, but inside the arena, out of the valley and clear of the other tanks.
+   * by, but inside the arena, out of the valley or the water and clear of the
+   * other tanks.
    */
   putBack(fighter: Fighter, world: World): void {
     const { tank, bot } = fighter;

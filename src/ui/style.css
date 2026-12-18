@@ -98,6 +98,24 @@ kbd {
   grid-column: 1 / -1;
   color: var(--dim);
 }
+/* A control the chosen way to play does not have: listed all the same, so the list keeps its shape. */
+.key-list .key-off {
+  opacity: 0.32;
+}
+/*
+ * The lists for each way of aiming, on top of each other. Only one shows; the tallest
+ * sets the height, so the panel keeps its size whichever is picked.
+ */
+.key-stack {
+  display: grid;
+  align-items: start;
+}
+.key-stack > .key-list {
+  grid-area: 1 / 1;
+}
+.key-stack > .key-list:not(.shown) {
+  visibility: hidden;
+}
 
 /* --- Aiming ------------------------------------------------------------------ */
 
@@ -1182,9 +1200,6 @@ kbd {
 .menu p {
   margin: 0;
 }
-.menu-tagline {
-  color: var(--paper);
-}
 .menu-note,
 .menu-score {
   color: var(--dim);
@@ -1193,9 +1208,14 @@ kbd {
 .menu-score {
   font-size: 1rem;
 }
-/* Rows that come and go together; laid out as if they stood in the panel themselves. */
+/* Rows that belong together; laid out as if they stood in the panel themselves. */
 .menu-group {
   display: contents;
+}
+/* A setting that does nothing just now, such as the aim help while the mouse aims. */
+.menu-off {
+  opacity: 0.38;
+  pointer-events: none;
 }
 .menu-row {
   display: flex;

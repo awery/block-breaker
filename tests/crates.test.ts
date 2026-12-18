@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { comesInCrates, crateAmmo, Crates } from '../src/arcade/crates';
 import { config } from '../src/config';
+import { Block } from '../src/world/blocks';
 
 const a = config.arcade;
 
-/** Flat ground at a height that can be changed. */
-function flat(height: number) {
+/** Flat ground at a height that can be changed, with leaves over it if asked for. */
+function flat(height: number, leaves = 0) {
   return {
     height,
+    leaves,
     surfaceHeight(): number {
-      return this.height;
+      return this.height + this.leaves;
+    },
+    getBlock(_x: number, y: number): number {
+      if (y < this.height) return Block.Grass;
+      return y < this.height + this.leaves ? Block.Leaves : Block.Air;
     },
   };
 }
@@ -65,6 +71,15 @@ describe('crates', () => {
     land.height = 11;
     crates.update(1 / 60, land, () => null);
     expect(crates.crates[0].y).toBe(11);
+  });
+
+  it('lies under a tree or in a hedge, not on top of it', () => {
+    const crates = new Crates();
+    crates.reset();
+    const land = flat(16, 9);
+    crates.update(1 / 60, land, () => ({ x: 3, z: 3 }));
+    expect(crates.crates[0].y).toBe(16);
+    expect(crates.take(3, 16, 3)).not.toBeNull();
   });
 
   it('holds the shots the config says, and only special weapons', () => {

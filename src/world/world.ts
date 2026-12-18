@@ -6,6 +6,12 @@ export const PADDED_SIZE = CHUNK_SIZE + 2;
 export const PADDED_VOLUME = PADDED_SIZE ** 3;
 
 /**
+ * How far under water something has to be to count as in it, in blocks. A tank
+ * this deep has the water over its tracks; less than that is wading at the edge.
+ */
+export const WADING_DEPTH = 1.5;
+
+/**
  * The block grid. All coordinates are integer block positions, y up. Blocks
  * outside the world read as air, except below y = 0, which reads as bedrock so the
  * underside of the world is never meshed.
@@ -17,6 +23,12 @@ export class World {
   readonly chunks: Chunk[] = [];
   /** Indices of chunks whose mesh is out of date. Drained by the renderer. */
   readonly dirtyChunks = new Set<number>();
+  /**
+   * Height of the water's surface, or 0 in a world without any. The water is not
+   * made of blocks: it lies wherever the land is lower than this, a crater dug
+   * below it included.
+   */
+  waterLevel = 0;
 
   constructor(
     readonly chunksX: number,
@@ -57,6 +69,11 @@ export class World {
     let y = this.sizeY - 1;
     while (y >= 0 && this.getBlock(x, y, z) === Block.Air) y--;
     return y + 1;
+  }
+
+  /** Is something whose underside is at height `y` in the water, and not just at its edge? */
+  submerged(y: number): boolean {
+    return y <= this.waterLevel - WADING_DEPTH;
   }
 
   /**

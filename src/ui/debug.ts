@@ -1,6 +1,6 @@
 import GUI from 'lil-gui';
 import Stats from 'stats.js';
-import { config, configRanges, type ConfigRange } from '../config';
+import { config, configOptions, configRanges, type ConfigRange } from '../config';
 import { blocks } from '../world/blocks';
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -129,6 +129,9 @@ export class DebugPanel {
             .step(range[2] ?? 0.01);
       } else if (typeof value === 'string' && HEX_COLOR.test(value)) {
         parent.addColor(values, key).name(label(key));
+      } else if (typeof value === 'string' && configOptions[path]) {
+        // One of a few words: a list to pick from.
+        parent.add(values, key, [...configOptions[path]]).name(label(key));
       } else if (typeof value === 'boolean' || typeof value === 'string') {
         parent.add(values, key).name(label(key));
       } else if (typeof value === 'object' && value !== null) {

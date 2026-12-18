@@ -1,5 +1,8 @@
-/** Keys and what they do: one line of a list of controls. No keys makes it a plain note. */
-export type KeyRow = readonly [keys: readonly string[], text: string];
+/**
+ * Keys and what they do: one line of a list of controls. No keys makes it a plain note.
+ * `off` greys the line out: the control is there, but not in the game about to be played.
+ */
+export type KeyRow = readonly [keys: readonly string[], text: string, off?: boolean];
 
 /** Arrow keys are drawn as solid arrowheads, which stay readable at the size of a key. */
 const ARROWS: Record<string, string> = { '←': '◀', '→': '▶', '↑': '▲', '↓': '▼' };
@@ -18,14 +21,21 @@ export function keyCaps(keys: readonly string[]): HTMLElement {
 
 /** A list of controls, as the children of a grid of two columns: keys, then what they do. */
 export function keyRows(rows: readonly KeyRow[]): HTMLElement[] {
-  return rows.flatMap(([keys, text]) => {
+  return rows.flatMap(([keys, text, off]) => {
     const what = document.createElement('span');
     what.textContent = text;
     if (keys.length === 0) {
       what.className = 'keys-note';
       return [what];
     }
-    return [keyCaps(keys), what];
+    const caps = keyCaps(keys);
+    if (off) {
+      for (const part of [caps, what]) {
+        part.classList.add('key-off');
+        part.setAttribute('aria-disabled', 'true');
+      }
+    }
+    return [caps, what];
   });
 }
 

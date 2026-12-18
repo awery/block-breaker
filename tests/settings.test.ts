@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { config, qualityPresets } from '../src/config';
+import { config, mapNames, qualityPresets } from '../src/config';
 import {
   applySettings,
   defaultSettings,
+  isMapName,
   loadSettings,
   lowerQuality,
   QualityProbe,
@@ -26,6 +27,7 @@ afterEach(() => {
   Object.assign(config.audio, original.audio);
   Object.assign(config.chaseCamera, original.chaseCamera);
   Object.assign(config.controls, original.controls);
+  Object.assign(config.world, original.world);
 });
 
 describe('settings', () => {
@@ -70,6 +72,21 @@ describe('settings', () => {
     expect(odd.quality).toBe('high');
     expect(odd.keyboardAim).toBe(defaultSettings().keyboardAim);
     expect(odd.debug).toBe(false);
+  });
+
+  it('keep the map that was picked, and the usual one if the save names none that exists', () => {
+    expect(defaultSettings().map).toBe('village');
+    const store = memoryStore();
+    saveSettings(store, { ...defaultSettings(), map: 'harbour' });
+    expect(loadSettings(store).map).toBe('harbour');
+    for (const map of ['moon', 7, null, ['harbour']]) {
+      const odd = memoryStore({ [SETTINGS_KEY]: JSON.stringify({ map }) });
+      expect(loadSettings(odd).map, String(map)).toBe('village');
+    }
+    for (const name of mapNames) expect(isMapName(name)).toBe(true);
+    expect(isMapName('Harbour')).toBe(false);
+    applySettings({ ...defaultSettings(), map: 'harbour' });
+    expect(config.world.map).toBe('harbour');
   });
 
   it('start from the default quality again if the game had lowered it by itself', () => {

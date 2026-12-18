@@ -26,6 +26,7 @@ import {
   applySettings,
   browserStore,
   defaultSettings,
+  isMapName,
   loadSettings,
   lowerQuality,
   QualityProbe,
@@ -50,11 +51,12 @@ import {
 import type { KeyRow } from './ui/dom';
 import { DebugPanel } from './ui/debug';
 import { Hud } from './ui/hud';
-import { Menu, type ResultRow } from './ui/menu';
+import { MAP_NAMES, Menu, type ResultRow } from './ui/menu';
 import { Block, blocks } from './world/blocks';
 import { explode, type RemovedBlock } from './world/explosion';
 import { generateWorld, type GeneratedWorld } from './world/generator';
 import { seedFromText } from './world/random';
+import { Sea } from './world/sea';
 import { hasLineOfSight, raycastVoxels, type LineTest, type VoxelHit } from './world/raycast';
 import { WorldRenderer } from './world/worldRenderer';
 
@@ -77,6 +79,9 @@ const shippedSettings = defaultSettings();
 // Volume, mouse speed, graphics quality and aim mode, as left on the last visit.
 const store = browserStore();
 const settings = loadSettings(store);
+// ?map=harbour picks the map, as choosing it on the start screen does.
+const urlMap = urlParams.get('map')?.trim().toLowerCase();
+if (isMapName(urlMap)) settings.map = urlMap;
 applySettings(settings);
 /** ?debug also opens the debug tools and goes straight into the game, without saving that as a setting. */
 const debugFromUrl = urlParams.has('debug');
@@ -140,6 +145,8 @@ function nextPaint(): Promise<void> {
 
 let generateMs = 0;
 let meshMs = 0;
+/** Whether the player's tank was in the water on the last step, so as to say so once as it goes in. */
+let wet = false;
 
 function generate(): GeneratedWorld {
   const start = performance.now();
@@ -154,6 +161,8 @@ await nextPaint();
 const physicsLoading = Physics.create();
 let generated = generate();
 const worldRenderer = new WorldRenderer(gameScene.scene, generated.world);
+const sea = new Sea(gameScene.scene);
+sea.setWorld(generated.world);
 
 /** Mesh the whole world before showing it, and time how long that takes. */
 async function meshWorld(): Promise<void> {
@@ -181,10 +190,18 @@ async function regenerate(): Promise<void> {
     useSeed(String(config.world.seed));
     menu.setSeed(seedText);
   }
+  // It changes the map there too, and that is then the map the menus show.
+  if (isMapName(config.world.map) && settings.map !== config.world.map) {
+    settings.map = config.world.map;
+    saveSettings(store, settings);
+    menu.refresh();
+  }
   hud.setLoading('Building world…');
   await nextPaint();
   generated = generate();
   worldRenderer.setWorld(generated.world);
+  sea.setWorld(generated.world);
+  wet = false;
   debris.clear();
   wreckage.clear();
   pendingCollapses.length = 0;
@@ -756,15 +773,11 @@ function showHint(): void {
         [[key('toggleAimAssist')], aimHelp ? 'Aim help off' : 'Aim help on'],
       );
     }
-    if (round) {
-      rows.push([['1', '2'], 'Cannon, machine gun'], [['3', '4', '5'], 'Weapons from crates']);
-    } else {
-      rows.push([['1', '2', '3', '4', '5'], 'Weapons'], [[key('slowMotion')], 'Slow motion']);
-    }
+    rows.push([['1', '2', '3', '4', '5'], 'Weapons']);
+    if (!round) rows.push([[key('slowMotion')], 'Slow motion']);
     rows.push(
       [[key('respawn')], round ? 'Out of a hole' : 'Back on open ground'],
       [[key('toggleAimMode')], keyboardAim ? 'Switch to mouse aim' : 'Switch to keyboard aim'],
-      [['Esc', key('pause', 1)], 'Pause'],
     );
     if (debug.isVisible) {
       rows.push([[key('toggleFlyCamera')], 'Free camera'], [['F3'], 'Hide the debug tools']);
@@ -806,24 +819,35 @@ let mode: 'start' | 'playing' | 'paused' = 'paused';
 /** Whether the present world has been played in, so that Play on the start screen should build it afresh. */
 let worldUsed = false;
 
-/** The keys and what they do, as printed on this keyboard, for the start screen. */
-function controlList(withKeys: boolean): KeyRow[] {
+/**
+ * The keys and what they do, as printed on this keyboard, for the start screen, with one
+ * way of aiming: the mouse, or the keys with or without the aim help.
+ *
+ * Nothing in the list moves when another way to play or to aim is picked. A control that
+ * free play or the arcade lacks is listed all the same, greyed out. What is the same
+ * however the gun is aimed comes first, in the same order, and the aiming itself last.
+ */
+function controlList(withKeys: boolean, helped: boolean): KeyRow[] {
   const key = keyLabel;
   if (!key) return [];
+  const arcade = settings.mode === 'arcade';
   const rows: KeyRow[] = [
     [[key('forward'), key('left'), key('back'), key('right')], 'Drive and turn'],
     [[key('boost')], 'Boost: ram through walls at speed'],
+    [withKeys ? [key('fire')] : ['Left click', key('fire')], 'Fire (hold to keep firing)'],
+    [['1', '2', '3', '4', '5'], 'Weapons'],
+    [['Wheel'], 'Camera nearer or further'],
+    // Time runs at one speed for everyone in a round.
+    [[key('slowMotion')], 'Slow motion', arcade],
+    [[key('respawn')], 'Put the tank back on open ground'],
+    [[key('toggleAimMode')], withKeys ? 'Switch to mouse aim' : 'Switch to keyboard aim'],
   ];
   if (withKeys) {
-    const helped = settings.aimAssist;
-    const picks = helped && settings.mode === 'arcade';
+    const sides = [key('aimLeft'), key('aimRight')];
+    rows.push([sides, 'Turn the turret']);
+    // Only a round has enemies for the gun to follow.
+    if (helped) rows.push([sides, 'Tap: the gun follows the next enemy that way', !arcade]);
     rows.push(
-      [
-        [key('aimLeft'), key('aimRight')],
-        picks
-          ? 'Tap: the gun follows the next enemy that way. Hold: turn the turret'
-          : 'Turn the turret',
-      ],
       [
         [key('aimUp'), key('aimDown')],
         helped
@@ -835,34 +859,10 @@ function controlList(withKeys: boolean): KeyRow[] {
         [key('toggleAimAssist')],
         helped ? 'Aim help off: the gun is all yours' : 'Aim help on: the gun follows enemies',
       ],
-      [[key('fire')], 'Fire (hold to keep firing)'],
     );
   } else {
-    rows.push(
-      [['Mouse'], 'Aim'],
-      [['Left click', key('fire')], 'Fire (hold to keep firing)'],
-      [['Right click'], 'Hold to zoom the aim'],
-    );
+    rows.push([['Mouse'], 'Aim'], [['Right click'], 'Hold to zoom the aim']);
   }
-  if (settings.mode === 'arcade') {
-    rows.push(
-      [['1', '2'], 'Cannon, machine gun'],
-      [['3', '4', '5'], 'Mortar, rockets, mega bomb: found in crates'],
-      [['Wheel'], 'Camera nearer or further'],
-      [[key('respawn')], 'Out of a hole, onto open ground'],
-    );
-  } else {
-    rows.push(
-      [['1', '2', '3', '4', '5'], 'Cannon, machine gun, mortar, rockets, mega bomb'],
-      [['Wheel'], 'Camera nearer or further'],
-      [[key('slowMotion')], 'Slow motion'],
-      [[key('respawn')], 'Put the tank back on its tracks'],
-    );
-  }
-  rows.push(
-    [[key('toggleAimMode')], withKeys ? 'Switch to mouse aim' : 'Switch to keyboard aim'],
-    [['Esc', key('pause', 1)], 'Pause'],
-  );
   return rows;
 }
 
@@ -889,6 +889,31 @@ function showStartScreen(): void {
   gameMode = 'free';
   endRound();
   menu.showStart(seedText);
+  // The map may have been changed in the pause menu without a world being built for it.
+  previewMap();
+}
+
+/** The world being rebuilt behind the start screen, and whether it still is. */
+let preview: Promise<void> = Promise.resolve();
+let previewing = false;
+
+/**
+ * On the start screen, build the map that has just been chosen, so that what
+ * is behind the menu is what Play will start in. One at a time: a second
+ * change of mind waits for the first world to be finished.
+ */
+function previewMap(): void {
+  if (mode !== 'start' || config.world.map === generated.map) return;
+  const built = preview.then(async () => {
+    if (mode === 'start' && config.world.map !== generated.map) await regenerate();
+  });
+  // A world that could not be built has said so on the loading screen: nothing more to do here.
+  const settled = built.catch(() => {});
+  preview = settled;
+  previewing = true;
+  void settled.then(() => {
+    if (preview === settled) previewing = false;
+  });
 }
 
 function pause(): void {
@@ -926,15 +951,19 @@ function play(): void {
 }
 
 /**
- * Build the world for a seed, unless it is the untouched one already there,
- * then play in it: free play or an arcade round, as the settings say unless
- * `playAs` does.
+ * Build the world for a seed on the map that has been chosen, unless it is the
+ * untouched one already there, then play in it: free play or an arcade round,
+ * as the settings say unless `playAs` does.
  */
 async function playSeed(text: string, always: boolean, playAs = settings.mode): Promise<void> {
+  // Not into a world that is half built. Only then is there a wait: the click or key press
+  // that asked to play has to still count when the mouse is captured below.
+  if (previewing) await preview;
   const before = config.world.seed;
   useSeed(text);
   gameMode = playAs;
-  if (always || worldUsed || config.world.seed !== before) {
+  const stale = config.world.seed !== before || config.world.map !== generated.map;
+  if (always || worldUsed || stale) {
     // Capture the mouse now, while the click or key press that asked for this still counts.
     if (!keyboardAim) pointer.capture();
     menu.hide();
@@ -1104,7 +1133,7 @@ function showResults(): void {
     you: standing.id === player.id,
     winner: standing === leader,
   }));
-  const note = `${settings.roundMinutes} minute round · ${settings.bots} opponents · ${settings.difficulty} difficulty`;
+  const note = `${MAP_NAMES[generated.map]} · ${settings.roundMinutes} minute round · ${settings.bots} opponents · ${settings.difficulty} difficulty`;
   menu.showResults(headline, note, rows);
 }
 
@@ -1168,9 +1197,12 @@ function updateArcadeHud(frameSeconds: number, show: boolean): void {
       'down',
     );
   } else if (match.phase === 'running' && outside !== null) {
+    // In the water there is no turning back: only the key that puts the tank on dry land.
+    const sunk = generated.world.submerged(state.y);
+    const way = sunk ? `Press ${keyLabel?.('respawn') ?? 'R'}` : 'Turn back';
     arcadeHud.setBanner(
-      'Outside the arena',
-      outside > 0 ? `Turn back: ${Math.ceil(outside)}` : 'Turn back: taking damage',
+      sunk ? 'In the water' : 'Outside the arena',
+      outside > 0 ? `${way}: ${Math.ceil(outside)}` : `${way}: taking damage`,
     );
   } else if (goLeft > 0) {
     arcadeHud.setBanner('GO!', '', 'go');
@@ -1280,10 +1312,12 @@ function settingsChanged(): void {
   saveSettings(store, settings);
   applySettings(settings);
   gameScene.applyConfig();
+  sea.applyConfig();
   debug.refresh();
   syncAimMode();
   syncAimAssist();
   if (settings.debug !== debugSetting) chooseDebug(settings.debug);
+  if (mode === 'start') previewMap();
 }
 
 const menu = new Menu(settings, shippedSettings, {
@@ -1391,6 +1425,7 @@ function updateGunMarker(): void {
 
 debug.onChange(() => {
   gameScene.applyConfig();
+  sea.applyConfig();
   syncAimMode();
   syncAimAssist();
 });
@@ -1446,6 +1481,10 @@ Object.assign(window, {
   game: {
     get world() {
       return generated.world;
+    },
+    /** Which map the world is: 'village' or 'harbour'. To change it, set game.settings.map and play. */
+    get map() {
+      return generated.map;
     },
     config,
     Block,
@@ -1525,6 +1564,12 @@ Object.assign(window, {
  */
 function update(stepSeconds: number): void {
   unstickWait = Math.max(0, unstickWait - stepSeconds);
+  // In free play nothing forces a tank out of the water, so say how to get out. A round has its own warning.
+  const nowWet = !flying && generated.world.submerged(tank.state.y);
+  if (nowWet && !wet && !round) {
+    hud.toast(`In the water: ${keyLabel?.('respawn') ?? 'R'} puts you back on dry land`);
+  }
+  wet = nowWet;
   const { intent } = player;
   // In a round the player's tank answers only while the fight is on and it is in one piece.
   const mayAct = !flying && (!round || (round.running && round.isAlive(player.id)));

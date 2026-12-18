@@ -1,5 +1,12 @@
 import { difficulties, type Difficulty } from './arcade/bot';
-import { config, qualityLevels, qualityPresets, type Quality } from './config';
+import {
+  config,
+  mapNames,
+  qualityLevels,
+  qualityPresets,
+  type MapName,
+  type Quality,
+} from './config';
 
 /** What Play starts: the open world with nothing to do but break it, or a timed fight against other tanks. */
 export const gameModes = ['free', 'arcade'] as const;
@@ -26,6 +33,8 @@ export interface Settings {
   /** Whether the debug panel and readout are showing. */
   debug: boolean;
   mode: GameMode;
+  /** Which map the world is built as. */
+  map: MapName;
   /** An arcade round: its length in minutes, the number of bots, and how well they fight. */
   roundMinutes: number;
   bots: number;
@@ -62,6 +71,7 @@ export function defaultSettings(): Settings {
     aimAssist: config.controls.aimAssist,
     debug: false,
     mode: 'free',
+    map: config.world.map,
     roundMinutes: 3,
     bots: 5,
     difficulty: 'normal',
@@ -105,6 +115,7 @@ export function loadSettings(store: Store | null): Settings {
   if (typeof saved.aimAssist === 'boolean') settings.aimAssist = saved.aimAssist;
   if (typeof saved.debug === 'boolean') settings.debug = saved.debug;
   if (gameModes.includes(saved.mode as GameMode)) settings.mode = saved.mode as GameMode;
+  if (isMapName(saved.map)) settings.map = saved.map;
   if ((roundLengths as readonly unknown[]).includes(saved.roundMinutes)) {
     settings.roundMinutes = saved.roundMinutes as number;
   }
@@ -113,6 +124,11 @@ export function loadSettings(store: Store | null): Settings {
     settings.difficulty = saved.difficulty as Difficulty;
   }
   return settings;
+}
+
+/** Is this the name of a map? For what comes from storage or from the page's address. */
+export function isMapName(value: unknown): value is MapName {
+  return (mapNames as readonly unknown[]).includes(value);
 }
 
 export function saveSettings(store: Store | null, settings: Settings): void {
@@ -129,6 +145,8 @@ export function applySettings(settings: Settings): void {
   config.chaseCamera.sensitivity = settings.sensitivity;
   config.controls.keyboardAim = settings.keyboardAim;
   config.controls.aimAssist = settings.aimAssist;
+  // The world is built from this the next time one is.
+  config.world.map = settings.map;
   Object.assign(config.render, qualityPresets[settings.quality]);
 }
 

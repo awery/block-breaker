@@ -4,12 +4,15 @@ import type { TankIntent } from '../tank/intent';
 import { angleDelta } from '../util/angles';
 import { blocks } from '../world/blocks';
 import { raycastVoxels } from '../world/raycast';
+import { WADING_DEPTH } from '../world/world';
 
 export const difficulties = ['easy', 'normal', 'hard'] as const;
 export type Difficulty = (typeof difficulties)[number];
 
 interface Blocks {
   getBlock(x: number, y: number, z: number): number;
+  /** Height of the water's surface, in a world that has water. */
+  waterLevel?: number;
 }
 
 /** What a bot knows about its own tank. */
@@ -212,6 +215,8 @@ export class Bot {
   /** Seconds it will go on trying for a crate, and seconds for which it has given up on them. */
   private cratePatience = 0;
   private crateSulk = 0;
+  /** Seconds it has been in the water. */
+  private soakedFor = 0;
 
   constructor(
     private readonly difficulty: Difficulty,
@@ -254,6 +259,7 @@ export class Bot {
     this.roamZ = self.z;
     this.roamFor = 0;
     this.holeLeft = 0;
+    this.soakedFor = 0;
   }
 
   /**
@@ -282,6 +288,7 @@ export class Bot {
 
     const goal = this.chooseGoal(self, enemy, distance, crates, repairs, arena, stepSeconds);
     this.drive(self, goal, enemies, world, arena, stepSeconds, intent);
+    this.noteWater(self, world, stepSeconds, intent);
 
     if (!enemy) {
       intent.aimMode = 'none';
@@ -569,6 +576,22 @@ export class Bot {
     intent.unstick = true;
   }
 
+  /**
+   * A tank that has gone into the sea, off a quay or a pier that fell away under
+   * it, has no way back up. After a moment in the water it asks to be moved.
+   */
+  private noteWater(self: BotSelf, world: Blocks, stepSeconds: number, intent: TankIntent): void {
+    const water = world.waterLevel ?? 0;
+    if (self.y > water - WADING_DEPTH) {
+      this.soakedFor = 0;
+      return;
+    }
+    this.soakedFor += stepSeconds;
+    if (this.soakedFor < config.bots.soakedSeconds) return;
+    this.soakedFor = 0;
+    intent.unstick = true;
+  }
+
   /** The clear heading nearest the wanted one, or null if there is none. */
   private findWay(
     self: BotSelf,
@@ -589,7 +612,7 @@ export class Bot {
     return null;
   }
 
-  /** Could the tank drive a little way along a heading? Walls, drops, the arena's edge and other tanks say no. */
+  /** Could the tank drive a little way along a heading? Walls, drops, water, the arena's edge and other tanks say no. */
   isClear(
     self: BotSelf,
     heading: number,
@@ -613,6 +636,9 @@ export class Bot {
     const half = config.tank.width / 2 - 0.3;
     const careful = this.carefulLeft > 0;
     const base = Math.floor(self.y + 0.5);
+    // Ground with water over a tank's tracks is not driven onto. A bot already in the water may go anywhere: that is its way out.
+    const water = world.waterLevel ?? 0;
+    const tooDeep = self.y > water - WADING_DEPTH ? water - WADING_DEPTH : -Infinity;
     // Feel along the middle and both edges of the tank, a block at a time, from just past its nose.
     const first = Math.ceil(config.tank.length / 2);
     for (const lateral of [0, -half, half]) {
@@ -636,6 +662,8 @@ export class Bot {
           floor = ground;
           // Step by step it would get down, but not back up.
           if (base - floor > maxDescent) return false;
+          // Down a beach or into a flooded crater, a step at a time.
+          if (floor <= tooDeep) return false;
         } else if (low && !high && !solid(world, x, floor + 2, z)) {
           // A step the tank climbs.
           floor++;
