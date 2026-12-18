@@ -2,6 +2,14 @@ import * as THREE from 'three';
 import { config } from '../config';
 import { BLOCK_COUNT, blocks } from './blocks';
 import { CHUNK_BITS, CHUNK_SIZE } from './chunk';
+import {
+  DETAIL_BLOCKS,
+  DETAIL_LAYERS,
+  DETAIL_NEUTRAL,
+  DETAIL_SIZE,
+  detailLayers,
+  drawDetail,
+} from './detail';
 import type { ChunkMeshData, MeshJob, MeshResult, MeshSettings } from './mesher';
 import { PADDED_VOLUME, type World } from './world';
 
@@ -22,6 +30,7 @@ export function currentMeshSettings(): MeshSettings {
     opaque,
     aoStrength: config.mesh.aoStrength,
     colorNoise: config.mesh.colorNoise,
+    layers: detailLayers(),
   };
 }
 
@@ -34,6 +43,7 @@ export function buildGeometry(data: ChunkMeshData, bounds = CHUNK_BOUNDS): THREE
   geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3, true));
   geometry.setAttribute('color', new THREE.BufferAttribute(data.colors, 3, true));
+  geometry.setAttribute('layer', new THREE.BufferAttribute(data.layers, 1));
   geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
   // Material 0 draws the opaque faces, material 1 the glass.
   if (data.opaqueIndexCount > 0) geometry.addGroup(0, data.opaqueIndexCount, 0);
@@ -43,6 +53,41 @@ export function buildGeometry(data: ChunkMeshData, bounds = CHUNK_BOUNDS): THREE
   // The bounds are known from the size of the box, so skip the per-vertex computation.
   geometry.boundingSphere = bounds.clone();
   return geometry;
+}
+
+/**
+ * Have a material draw the surface pattern of each block over its colour. The pattern
+ * is laid over each face by where the face is in its mesh, a block to `DETAIL_TEXELS`
+ * texels, so it runs on unbroken from one block to the next and stays on a piece that
+ * has broken off and is turning as it falls.
+ */
+function wearDetail(material: THREE.Material, detail: THREE.DataArrayTexture): void {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.detailMap = { value: detail };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nattribute float layer;\nvarying vec3 vDetail;',
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        // Across the face and, on a side, up it; then which pattern.
+        vec2 onFace = abs(normal.y) > 0.5 ? position.xz : abs(normal.x) > 0.5 ? position.zy : position.xy;
+        vDetail = vec3(onFace * ${(1 / DETAIL_BLOCKS).toFixed(4)}, layer);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform sampler2DArray detailMap;\nvarying vec3 vDetail;',
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        diffuseColor.rgb *= texture(detailMap, vDetail).rgb * ${(255 / DETAIL_NEUTRAL).toFixed(7)};`,
+      );
+  };
+  material.customProgramCacheKey = () => 'block-detail';
 }
 
 /**
@@ -63,6 +108,14 @@ export class WorldRenderer {
   });
   /** What every mesh of blocks is drawn with, loose pieces included: opaque faces, then glass. */
   readonly materials = [this.opaqueMaterial, this.glassMaterial];
+  /** The surface patterns of the blocks, one layer each, and how strongly they were last drawn. */
+  private readonly detail = new THREE.DataArrayTexture(
+    null,
+    DETAIL_SIZE,
+    DETAIL_SIZE,
+    DETAIL_LAYERS,
+  );
+  private detailStrength = NaN;
   private readonly workers: Worker[] = [];
   private nextWorker = 0;
   private meshes: (THREE.Mesh | undefined)[] = [];
@@ -78,6 +131,15 @@ export class WorldRenderer {
     private world: World,
   ) {
     scene.add(this.group);
+    const { detail } = this;
+    detail.wrapS = detail.wrapT = THREE.RepeatWrapping;
+    // Texels stay crisp close to; far off they blend into the colour of the block.
+    detail.magFilter = THREE.NearestFilter;
+    detail.minFilter = THREE.LinearMipmapLinearFilter;
+    detail.generateMipmaps = true;
+    detail.anisotropy = 4;
+    this.drawDetail();
+    for (const material of this.materials) wearDetail(material, detail);
     const cores = navigator.hardwareConcurrency || 2;
     const workerCount = Math.max(1, Math.min(config.mesh.maxWorkers, cores - 1));
     for (let i = 0; i < workerCount; i++) {
@@ -117,6 +179,7 @@ export class WorldRenderer {
   /** Call once per frame: sends this frame's share of dirty chunks to the workers. */
   update(): void {
     this.glassMaterial.opacity = config.render.glassOpacity;
+    this.drawDetail();
     this.dispatch(config.mesh.maxChunksPerFrame);
   }
 
@@ -146,6 +209,15 @@ export class WorldRenderer {
     for (const mesh of meshes) mesh.frustumCulled = false;
     render();
     for (const mesh of meshes) mesh.frustumCulled = true;
+  }
+
+  /** Draw the surface patterns again if how strongly they show has been changed. */
+  private drawDetail(): void {
+    const strength = config.render.detail;
+    if (strength === this.detailStrength) return;
+    this.detailStrength = strength;
+    this.detail.image.data = drawDetail(strength);
+    this.detail.needsUpdate = true;
   }
 
   private pumpFlush(): void {

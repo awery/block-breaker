@@ -24,6 +24,17 @@ export class Shake {
   }
 
   /**
+   * Shake at least this hard, as a fraction (0 to 1) of the largest, without adding to
+   * the shake there is. For what happens step after step, such as a tank ploughing
+   * through a row of walls: added up, those would be the largest shake there is for as
+   * long as it lasts.
+   */
+  raiseTo(fraction: number): void {
+    const { max } = config.shake;
+    this.amount = Math.max(this.amount, Math.min(1, Math.max(0, fraction)) * max);
+  }
+
+  /**
    * Add the shake of an explosion `distance` blocks from the camera, with a
    * blast of the given radius. A blast of `config.shake.fullRadius` right at
    * the camera shakes as hard as anything can. Bigger ones are felt from

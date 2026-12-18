@@ -37,6 +37,11 @@ export const config = {
     /** Half-width of the square area around the camera that receives shadows. */
     shadowRange: 70,
     glassOpacity: 0.45,
+    /**
+     * How strongly the surface of the blocks shows: brick courses, planks, roof tiles,
+     * the mottling of grass. 0 is flat colour, 1 as the patterns were drawn.
+     */
+    detail: 0.7,
     /** The sea, on maps that have one. */
     waterColor: '#2a78a3',
     waterOpacity: 0.86,
@@ -494,7 +499,10 @@ export const config = {
     speedLoss: 0.25,
     /** How far ahead of the hull blocks are broken, in blocks. */
     reach: 0.35,
-    /** Camera shake from a ram, as a fraction of the largest. */
+    /**
+     * Camera shake from a ram, as a fraction of the largest. Ramming on and on, through a
+     * row of walls, keeps the shake there: it does not add up.
+     */
     shake: 0.3,
   },
   explosion: {
@@ -1047,6 +1055,7 @@ export const configRanges: Partial<Record<NumericPaths<Config>, ConfigRange>> = 
   'render.shadowMapSize': [512, 4096, 512],
   'render.shadowRange': [10, 200, 1],
   'render.glassOpacity': [0, 1, 0.01],
+  'render.detail': [0, 1.5, 0.05],
   'render.waterOpacity': [0, 1, 0.01],
 
   'light.sunIntensity': [0, 8, 0.05],

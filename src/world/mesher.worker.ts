@@ -11,6 +11,7 @@ scope.onmessage = (event: MessageEvent<MeshJob>) => {
     mesh.positions.buffer,
     mesh.normals.buffer,
     mesh.colors.buffer,
+    mesh.layers.buffer,
     mesh.indices.buffer,
   ]);
 };

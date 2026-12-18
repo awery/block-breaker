@@ -146,7 +146,8 @@ Hidden in normal play. They show a frame rate meter, a panel with every tuning v
 
 The panel's `world` section has the map, and the `village` and `harbour` sections every measure
 of each: the width of the roads, how many barns and farms, how big the big trees are, and so on.
-Change one and press "Regenerate world".
+Change one and press "Regenerate world". The `render` section's `detail` is how strongly the
+surface of the blocks shows (brick courses, planks, roof tiles): 0 is flat colour.
 
 With the debug tools open, F switches to a free-flying camera.
 

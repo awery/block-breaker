@@ -506,14 +506,14 @@ export class Menu {
       this.modeChoice.root,
       this.mapRow('map-start'),
       this.seedRow(this.startSeed, 'menu-start-seed'),
-      this.aimRow('aim-start'),
       this.arcadeRows,
       buttons,
     );
     const side = element('div', 'menu-side');
     const lists = element('div', 'key-stack');
     lists.append(...this.controlLists);
-    side.append(element('h3', '', 'Controls'), lists);
+    // How to aim stands over the controls it changes.
+    side.append(element('h3', '', 'Controls'), this.aimRow('aim-start'), lists);
     card.append(main, side);
     const title = element('h1');
     title.append(logo());

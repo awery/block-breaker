@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Block, BLOCK_COUNT, blocks } from '../src/world/blocks';
+import { detailLayers } from '../src/world/detail';
 import { meshChunk, type ChunkMeshData, type MeshSettings } from '../src/world/mesher';
 import { PADDED_VOLUME, World } from '../src/world/world';
 
@@ -9,6 +10,7 @@ const settings: MeshSettings = {
   opaque: Uint8Array.from(blocks, (block) => (block.opaque ? 1 : 0)),
   aoStrength: 0.6,
   colorNoise: 0,
+  layers: detailLayers(),
 };
 
 /** Mesh chunk (0,0,0) of a 2x2x2 world after placing the given blocks. */
@@ -38,6 +40,17 @@ describe('meshChunk', () => {
     expect(mesh.normals).toHaveLength(6 * 4 * 3);
     expect(mesh.colors).toHaveLength(6 * 4 * 3);
     expect(mesh.opaqueIndexCount).toBe(36);
+  });
+
+  it('marks each face with the pattern of its block: one for the sides, one for top and bottom', () => {
+    const layers = detailLayers();
+    const mesh = meshOf([[5, 5, 5, Block.Wood]]);
+    expect(mesh.layers).toHaveLength(6 * 4);
+    for (let vertex = 0; vertex < mesh.layers.length; vertex++) {
+      const flat = mesh.normals[vertex * 3 + 1] !== 0;
+      expect(mesh.layers[vertex]).toBe(layers[Block.Wood * 2 + (flat ? 1 : 0)]);
+    }
+    expect(new Set(mesh.layers).size).toBe(2);
   });
 
   it('hides the faces between touching blocks', () => {

@@ -136,6 +136,21 @@ function setDebugVisible(visible: boolean): void {
 }
 window.addEventListener('resize', () => gameScene.resize());
 
+/**
+ * Tell the stylesheet how large one pixel of the screen is. What has to be
+ * drawn sharp is sized in whole ones. It changes with the zoom of the page and
+ * from one screen to the next, and then the question asked here stops being
+ * true, which is the moment to measure again.
+ */
+function measurePixel(): void {
+  const density = window.devicePixelRatio;
+  document.documentElement.style.setProperty('--pixel', `${1 / density}px`);
+  window
+    .matchMedia(`(resolution: ${density}dppx)`)
+    .addEventListener('change', measurePixel, { once: true });
+}
+measurePixel();
+
 /** Resolves once the browser has had a chance to paint, so a loading message is visible. */
 function nextPaint(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
@@ -637,7 +652,8 @@ function onRam(fighter: Fighter): void {
   wreckage.collapse(world, rammed, state.x, middle, state.z);
   countDestroyed(rammed.length, fighter.id);
   if (fighter === player) {
-    shake.add(config.ram.shake);
+    // Not added: going through a row of walls is a ram on every step.
+    shake.raiseTo(config.ram.shake);
     sound.crunch(0);
   } else {
     sound.crunch(gameScene.camera.position.distanceTo(blastPoint.set(state.x, middle, state.z)));

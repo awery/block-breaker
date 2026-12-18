@@ -377,6 +377,7 @@ describe('padCluster', () => {
     opaque,
     aoStrength: 0.5,
     colorNoise: 0.4,
+    layers: new Uint8Array(16 * 2),
   };
 
   it('surrounds the blocks with air so that the mesher draws every outside face', () => {

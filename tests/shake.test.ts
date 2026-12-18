@@ -15,6 +15,28 @@ describe('camera shake', () => {
     expect(shake.amount).toBe(max);
   });
 
+  it('holds at the shake of a ram however long the ramming goes on', () => {
+    const level = config.ram.shake;
+    const ram = new Shake();
+    ram.raiseTo(level);
+    expect(ram.amount).toBeCloseTo(max * level);
+
+    // Through a row of walls with the boost on: a ram on every step for three seconds.
+    let largest = 0;
+    for (let step = 0; step < 180; step++) {
+      ram.raiseTo(level);
+      largest = Math.max(largest, ram.amount);
+      ram.update(1 / 60);
+    }
+    expect(largest).toBeCloseTo(max * level);
+
+    // It does not quieten a bigger shake that is still dying away.
+    const blast = new Shake();
+    blast.add(0.9);
+    blast.raiseTo(level);
+    expect(blast.amount).toBeCloseTo(max * 0.9);
+  });
+
   it('dies away in the configured time', () => {
     const shake = new Shake();
     shake.add(1);

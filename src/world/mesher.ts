@@ -9,6 +9,11 @@ export interface MeshSettings {
   aoStrength: number;
   /** Random brightness variation per block, 0 to 1. */
   colorNoise: number;
+  /**
+   * Which surface pattern each block wears, two per block ID: on its sides, then on its
+   * top and bottom. See `detailLayers`.
+   */
+  layers: Uint8Array;
 }
 
 export interface ChunkMeshData {
@@ -18,6 +23,8 @@ export interface ChunkMeshData {
   normals: Int8Array;
   /** Linear RGB, 0 to 255. Three per vertex. */
   colors: Uint8Array;
+  /** The surface pattern of the face each vertex belongs to. One per vertex. */
+  layers: Uint8Array;
   indices: Uint16Array | Uint32Array;
   /** Indices before this draw opaque faces; the rest are see-through (glass). */
   opaqueIndexCount: number;
@@ -133,7 +140,8 @@ function hashPosition(x: number, y: number, z: number): number {
 /**
  * Build the mesh for one chunk: a quad for every block face that touches air or
  * glass, coloured per block with a little noise and darkened in corners (ambient
- * occlusion). Pure function, so it runs in a worker and in tests alike.
+ * occlusion), and marked with the surface pattern it is drawn with. Pure function,
+ * so it runs in a worker and in tests alike.
  */
 export function meshChunk(
   padded: Uint8Array,
@@ -170,7 +178,7 @@ export function meshVolume(
   originZ: number,
   settings: MeshSettings,
 ): ChunkMeshData {
-  const { palette, opaque, aoStrength, colorNoise } = settings;
+  const { palette, opaque, aoStrength, colorNoise, layers: layerOf } = settings;
   const zStride = sizeX + 2;
   const yStride = zStride * (sizeZ + 2);
   const faces = facesFor(zStride, yStride);
@@ -199,12 +207,14 @@ export function meshVolume(
   const positions = new Uint8Array(vertexCount * 3);
   const normals = new Int8Array(vertexCount * 3);
   const colors = new Uint8Array(vertexCount * 3);
+  const layers = new Uint8Array(vertexCount);
   const indices =
     vertexCount > 0xffff ? new Uint32Array(faceCount * 6) : new Uint16Array(faceCount * 6);
   const result: ChunkMeshData = {
     positions,
     normals,
     colors,
+    layers,
     indices,
     opaqueIndexCount: opaqueFaces * 6,
   };
@@ -238,6 +248,7 @@ export function meshVolume(
 
           const faceIndex = opaque[id] ? opaqueFace++ : clearFace++;
           const vertex = faceIndex * 4;
+          layers.fill(layerOf[id * 2 + (face.normal[1] === 0 ? 0 : 1)], vertex, vertex + 4);
           let write = vertex * 3;
           for (let c = 0; c < 4; c++) {
             const corner = face.corners[c];

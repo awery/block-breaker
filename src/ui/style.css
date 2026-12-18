@@ -40,6 +40,8 @@
   /* The edge every plate and button has, and the shadow it stands on. */
   --edge: 0.1875rem solid var(--ink);
   --drop: 0 0.25rem 0 var(--shade);
+  /* One pixel of the screen, which is not 1px once the page is zoomed. Kept up to date from the script. */
+  --pixel: 1px;
 }
 
 html {
@@ -618,10 +620,15 @@ kbd {
   background: var(--plate);
   box-shadow: var(--drop);
 }
+/*
+ * The same space to the left of the heart as to the right of the number, and
+ * the same on either side of the bar. The heart has a little room of its own
+ * round it, which the number is given too.
+ */
 .arcade-health {
   right: calc(50% + 13.8rem);
   gap: 0.55rem;
-  padding: 0 0.8rem 0 0.65rem;
+  padding: 0 0.75rem 0 0.65rem;
 }
 .arcade-health .sign {
   width: 1.6rem;
@@ -638,9 +645,12 @@ kbd {
 .arcade-health.shielded .heart {
   display: none;
 }
+/* Ten parts with nine cuts between them, to be read at a glance. */
 .arcade-health div {
+  --part: 0.85rem;
+  --cut: 0.1rem;
   position: relative;
-  width: 9.5rem;
+  width: calc(10 * var(--part) + 9 * var(--cut));
   height: 1.15rem;
   overflow: hidden;
   border: 0.15rem solid var(--ink);
@@ -654,16 +664,26 @@ kbd {
   background: linear-gradient(#9cf089, var(--green) 45%, #4bb840);
   transition: transform 0.15s;
 }
-/* Cut into ten, to be read at a glance. */
 .arcade-health div::after {
   content: '';
   position: absolute;
   inset: 0;
   background: repeating-linear-gradient(
     90deg,
-    transparent 0 calc(10% - 0.1rem),
-    var(--ink) calc(10% - 0.1rem) 10%
+    transparent 0 var(--part),
+    var(--ink) var(--part) calc(var(--part) + var(--cut))
   );
+}
+/*
+ * Parts and cuts take whole pixels of the screen. Left at a fraction, the cuts
+ * fall between pixels and come out some thick and some thin, between parts of
+ * different widths.
+ */
+@supports (width: round(1rem, 1px)) {
+  .arcade-health div {
+    --part: round(0.85rem, var(--pixel));
+    --cut: max(var(--pixel), round(0.1rem, var(--pixel)));
+  }
 }
 .arcade-health.low i {
   background: linear-gradient(#ff8a94, var(--red) 45%, #d92c40);
@@ -703,11 +723,17 @@ kbd {
       var(--drop);
   }
 }
+/*
+ * As wide as 100, so the plate keeps its width, and in the middle of that: one
+ * or two figures then stand between the bar and the edge, not against the edge
+ * with a hole behind them.
+ */
 .arcade-health b {
-  min-width: 2.2rem;
+  width: 2.2rem;
+  margin-left: 0.1rem;
   font: 1.25rem/1 var(--display);
   font-variant-numeric: tabular-nums;
-  text-align: right;
+  text-align: center;
 }
 
 /* The player's own place and score, to the right of the weapons. */
@@ -1158,6 +1184,10 @@ kbd {
   min-width: 0;
   padding-left: 1.75rem;
   border-left: 0.15rem dashed var(--line);
+}
+/* How to aim, over the list of controls that follows from it. */
+.menu-side .menu-row {
+  margin-bottom: 1rem;
 }
 @media (max-width: 760px), (max-aspect-ratio: 1/1) {
   .menu {
