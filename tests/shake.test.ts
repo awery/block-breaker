@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { config } from '../src/config';
 import { Shake } from '../src/fx/shake';
 
-const { max, decay, range, fullRadius } = config.shake;
+const { max, decay, range, roundRange, fullRadius } = config.shake;
 
 describe('camera shake', () => {
   it('adds up and stops at the largest shake', () => {
@@ -63,6 +63,40 @@ describe('camera shake', () => {
       stream.update(reload);
     }
     expect(largest).toBeLessThan(max * 0.25);
+  });
+
+  it('feels only what is near in a round, where something is always going off', () => {
+    expect(roundRange).toBeLessThan(range / 2);
+    const near = new Shake();
+    near.addExplosion(roundRange / 6, fullRadius, roundRange);
+    expect(near.amount).toBeGreaterThan(max * 0.75);
+    const off = new Shake();
+    off.addExplosion(roundRange + 1, fullRadius, roundRange);
+    expect(off.amount).toBe(0);
+    // A big one still carries further than that.
+    const big = new Shake();
+    big.addExplosion(roundRange + 1, fullRadius * 3, roundRange);
+    expect(big.amount).toBeGreaterThan(0);
+
+    // Seven tanks trading cannon shells 35 to 80 blocks off, four a second for ten seconds.
+    const fight = (reach: number): number => {
+      const shake = new Shake();
+      let shaking = 0;
+      for (let shot = 0; shot < 40; shot++) {
+        shake.addExplosion(35 + ((shot * 17) % 46), config.cannon.radius, reach);
+        for (let frame = 0; frame < 15; frame++) {
+          if (shake.amount > 0) shaking++;
+          shake.update(1 / 60);
+        }
+      }
+      return shaking / (40 * 15);
+    };
+    expect(fight(range)).toBeGreaterThan(0.3);
+    expect(fight(roundRange)).toBe(0);
+    // No range at all turns it off.
+    const none = new Shake();
+    none.addExplosion(0, fullRadius, 0);
+    expect(none.amount).toBe(0);
   });
 
   it('never moves the camera further than the current amount', () => {

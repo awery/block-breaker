@@ -635,9 +635,11 @@ export const config = {
     decay: 0.4,
     /**
      * An explosion of `fullRadius` shakes fully at the camera and not at all `range` blocks
-     * away. Smaller ones shake less, bigger ones reach further.
+     * away. Smaller ones shake less, bigger ones reach further. In an arcade round that
+     * distance is `roundRange`: with every tank firing, only what goes off near by is felt.
      */
     range: 90,
+    roundRange: 30,
     fullRadius: 3.5,
     /** Shake from firing the gun, as a fraction of the largest. */
     fire: 0.22,
@@ -1341,6 +1343,7 @@ export const configRanges: Partial<Record<NumericPaths<Config>, ConfigRange>> = 
   'shake.max': [0, 3, 0.05],
   'shake.decay': [0.05, 2, 0.05],
   'shake.range': [10, 300, 5],
+  'shake.roundRange': [0, 300, 5],
   'shake.fullRadius': [1, 10, 0.25],
   'shake.fire': [0, 1, 0.01],
   'shake.frequency': [5, 60, 1],

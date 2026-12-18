@@ -29,10 +29,13 @@ export class Shake {
    * the camera shakes as hard as anything can. Bigger ones are felt from
    * further off; smaller ones shake less by the square of their size, so a
    * stream of small hits rattles the view without throwing it about.
+   *
+   * `range` is how far off a blast of that size is still felt: less in a round,
+   * where there is always one going off somewhere.
    */
-  addExplosion(distance: number, radius: number): void {
-    const { range, fullRadius } = config.shake;
-    const size = radius / fullRadius;
+  addExplosion(distance: number, radius: number, range = config.shake.range): void {
+    if (range <= 0) return;
+    const size = radius / config.shake.fullRadius;
     const reach = range * Math.max(1, size);
     this.add(Math.min(1, size * size) * Math.max(0, 1 - distance / reach));
   }

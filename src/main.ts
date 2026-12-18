@@ -567,6 +567,14 @@ function settleCollapses(): void {
 }
 
 /**
+ * Shake the view for a blast of a size, so far from the camera. In a round every tank is
+ * firing and something goes off several times a second: there only what is near is felt.
+ */
+function blastShake(distance: number, radius: number): void {
+  shake.addExplosion(distance, radius, round ? config.shake.roundRange : config.shake.range);
+}
+
+/**
  * Blow a hole in the world at a point, with rubble, fire, smoke, shake and
  * noise. When it is a shell going off, `owner` is the tank that fired it and
  * `weapon` what it fired: in an arcade round the blast then hurts the tanks it reaches.
@@ -586,7 +594,7 @@ function detonate(
   blasts.explosion(x, y, z, radius);
   blasts.shards(removedBlocks, Block.Glass, blocks[Block.Glass].debrisColor, x, y, z);
   const distance = gameScene.camera.position.distanceTo(blastPoint.set(x, y, z));
-  shake.addExplosion(distance, radius);
+  blastShake(distance, radius);
   sound.explosion(distance, radius);
   if (weapon >= 0) round?.blast(x, y, z, radius, weapon, owner);
 }
@@ -609,7 +617,7 @@ function punch(at: THREE.Vector3): void {
     c.dustGrowth,
   );
   sound.crunch(distance);
-  shake.addExplosion(distance, c.punchRadius);
+  blastShake(distance, c.punchRadius);
   if (breakBlocks(at.x, at.y, at.z, c.punchRadius, c.punchPower) === 0) return;
   debris.burst(removedBlocks, at.x, at.y, at.z, c.maxRubble);
 }
